@@ -32,8 +32,27 @@ def build_tiny_checkpoint(directory: Path, tied: bool, seed: int = 0, **override
     torch.manual_seed(seed)
     cfg = Qwen2Config(**{**TINY, "tie_word_embeddings": tied, **overrides})
     model = Qwen2ForCausalLM(cfg).eval()
+    randomize_all_parameters(model, seed)
     model.save_pretrained(directory)
     return directory
+
+
+def randomize_all_parameters(model: torch.nn.Module, seed: int) -> None:
+    """Give every parameter a distinct, non-default value.
+
+    transformers initialises RMSNorm weights to exactly 1 and biases to exactly 0. With those
+    values a loader that swapped, say, the attention and MLP norms or the k and v biases
+    would still produce identical outputs, so parity tests could not catch it. Norm weights
+    become 1 + N(0, 0.2) and every bias N(0, 0.2); other weights keep their random init.
+    """
+    g = torch.Generator().manual_seed(10_000 + seed)
+    with torch.no_grad():
+        for name, param in model.named_parameters():
+            noise = torch.randn(param.shape, generator=g, dtype=param.dtype)
+            if name.endswith("norm.weight"):
+                param.copy_(1.0 + 0.2 * noise)
+            elif name.endswith(".bias"):
+                param.copy_(0.2 * noise)
 
 
 @pytest.fixture
