@@ -1,0 +1,28 @@
+# Rust
+target/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local environment (keep .env.example tracked)
+.env
+!.env.example
+
+# Model weights and caches
+*.safetensors
+*.bin
+*.gguf
+*.pt
+*.pth
+hf_cache/
+models/
+
+# macOS
+.DS_Store
+
+# Scratch benchmark output
+results/tmp/
