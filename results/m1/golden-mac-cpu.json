@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "benchmark": "golden_greedy",
+  "engine": "spindle",
+  "git_sha": "ae9d44dac0f4eeeea1eb06e475cb789ea40cad54",
+  "git_dirty": false,
+  "command": "uv run --project python/spindle_runner python bench/golden.py",
+  "started_at": "2026-12-07T19:25:16Z",
+  "hardware": {
+    "kind": "mac",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "rust": null,
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    }
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "trace": "bench/prompts/golden_v1.jsonl",
+  "concurrency": 1,
+  "warmup_requests": 0,
+  "runs": 1,
+  "notes": "Greedy decoding is deterministic, so one run is reported. Reference: Hugging Face generate with a replaced generation config (do_sample=False, no repetition penalty, eos ids from the checkpoint), float32, CPU. max_new_tokens=64. tokens_compared counts, per prompt, the longer of the two outputs.",
+  "metrics": {
+    "prompts_total": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "prompts_matched": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "match_rate": {
+      "value": 1.0,
+      "unit": "ratio",
+      "spread": {
+        "min": 1.0,
+        "median": 1.0,
+        "max": 1.0
+      }
+    },
+    "tokens_compared": {
+      "value": 861,
+      "unit": "tokens",
+      "spread": {
+        "min": 861,
+        "median": 861,
+        "max": 861
+      }
+    }
+  },
+  "raw_samples_path": "results/m1/golden-mac-cpu-samples.json"
+}

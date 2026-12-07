@@ -1,0 +1,20 @@
+{"id": "fact-capital", "messages": [{"role": "user", "content": "What is the capital of Japan?"}]}
+{"id": "fact-boiling", "messages": [{"role": "user", "content": "At what temperature does water boil at sea level, in Celsius?"}]}
+{"id": "fact-planet", "messages": [{"role": "user", "content": "Which planet in our solar system is the largest?"}]}
+{"id": "list-fruits", "messages": [{"role": "user", "content": "List five fruits that are high in vitamin C."}]}
+{"id": "list-steps", "messages": [{"role": "user", "content": "Give me a numbered list of the steps to make a cup of tea."}]}
+{"id": "code-python-reverse", "messages": [{"role": "user", "content": "Write a Python function that reverses a string."}]}
+{"id": "code-sql", "messages": [{"role": "user", "content": "Write an SQL query that counts the rows in a table named orders, grouped by customer_id."}]}
+{"id": "code-explain", "messages": [{"role": "user", "content": "Explain what this code does: for i in range(3): print(i * i)"}]}
+{"id": "arith-add", "messages": [{"role": "user", "content": "What is 47 + 85?"}]}
+{"id": "arith-word", "messages": [{"role": "user", "content": "A train travels 60 km per hour for 2.5 hours. How far does it go? Show your working."}]}
+{"id": "arith-percent", "messages": [{"role": "user", "content": "What is 15% of 240?"}]}
+{"id": "multi-turn-name", "messages": [{"role": "user", "content": "Hi, my name is Priya."}, {"role": "assistant", "content": "Hello Priya! How can I help you today?"}, {"role": "user", "content": "What is my name?"}]}
+{"id": "multi-turn-recipe", "messages": [{"role": "user", "content": "I want to bake bread."}, {"role": "assistant", "content": "Great! Do you want a simple white loaf or something else?"}, {"role": "user", "content": "A simple white loaf, please. What ingredients do I need?"}]}
+{"id": "system-pirate", "messages": [{"role": "system", "content": "You are a pirate. Always answer in pirate speak."}, {"role": "user", "content": "How is the weather today?"}]}
+{"id": "system-terse", "messages": [{"role": "system", "content": "Answer with a single word."}, {"role": "user", "content": "What colour is the sky on a clear day?"}]}
+{"id": "system-json", "messages": [{"role": "system", "content": "Reply only with valid JSON."}, {"role": "user", "content": "Give me an object with keys name and age for a person called Sam who is 30."}]}
+{"id": "non-english-french", "messages": [{"role": "user", "content": "Quelle est la plus haute montagne du monde ?"}]}
+{"id": "non-english-chinese", "messages": [{"role": "user", "content": "请用一句话介绍一下长城。"}]}
+{"id": "creative-haiku", "messages": [{"role": "user", "content": "Write a haiku about autumn leaves."}]}
+{"id": "reasoning-compare", "messages": [{"role": "user", "content": "Which is heavier, a kilogram of feathers or a kilogram of iron? Explain briefly."}]}
