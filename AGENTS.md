@@ -56,7 +56,20 @@ Local ports (this Mac runs other projects; never bind default ports): gateway 88
 ## 4. Current state
 (Updated by every PR.)
 
-Repository created. M0 (foundation) in progress on branch m0-foundation. Nothing built or measured yet.
+M0 (foundation) is on branch m0-foundation, in PR #1 awaiting the author's review.
+
+What M0 added:
+- Cargo workspace (resolver 2, edition 2021, `unsafe_code = "forbid"`), toolchain pinned to Rust 1.100.1 with rustfmt and clippy; Cargo.lock committed.
+- crates/spindle-core: only `version()` plus a unit test. No scheduler, KV allocator or radix cache yet.
+- crates/spindle-server: config parsing (SPINDLE_BIND_ADDR, SPINDLE_GATEWAY_PORT, SPINDLE_PROVIDERS, SPINDLE_LOG) through an injected lookup, failing fast with the variable name and never echoing values of KEY/TOKEN/SECRET/PASSWORD-named variables; GET /healthz; GET /metrics (`spindle_build_info`, `spindle_http_requests_total{route,status}`, `prometheus` crate with a per-app registry); OpenAI-shaped 404 JSON for any other path; tracing logs; graceful shutdown on SIGINT and SIGTERM; in-process router tests.
+- python/spindle_runner: uv project (Python 3.12, src layout, uv.lock, pytest and ruff only), `config.load_config` for SPINDLE_PROVIDERS, a `ModelProvider` Protocol and a deterministic `FakeModelProvider`, with tests.
+- infra/docker-compose.yml (project `spindle`): Prometheus v3.16.0 on 127.0.0.1:9092 scraping host.docker.internal:8801, Grafana 13.3.2 on 127.0.0.1:3400 with no dashboards; .env.example with every port.
+- CI (.github/workflows/ci.yml): rust, python and repo-hygiene jobs; every action pinned to a verified full commit SHA and checked by scripts/check-pinned-actions.sh.
+- results/README.md (result JSON schema), BENCHMARKS.md (placeholders only), ADR 0001 (stack, ports, layout, exporter choice, OPEN Rust to Python boundary), ADR 0002 (measurement definitions), docs/design/README.md, bench/README.md, full README with the architecture diagram.
+
+Still stubs or absent: the gateway serves only /healthz and /metrics (no OpenAI endpoints, no SSE); no model, tokenizer, scheduler, KV allocator, kernels, sampler, load generator or Grafana dashboards. Port 8802 is reserved but unused.
+
+Nothing measured yet.
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.
