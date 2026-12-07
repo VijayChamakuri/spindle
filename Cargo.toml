@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/spindle-core", "crates/spindle-server"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.100.1"
+repository = "https://github.com/VijayChamakuri/spindle"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
