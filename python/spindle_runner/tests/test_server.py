@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -85,7 +87,8 @@ def test_stop_sequence_ends_generation(client: TestClient) -> None:
         ({"temperature": 3}, "temperature"),
         ({"top_p": 0.9}, "top_p"),
         ({"n": 2}, "n"),
-        ({"stream": True}, "stream"),
+        ({"stream": "true"}, "stream"),
+        ({"stream": True, "stream_options": {"include_usage": 1}}, "stream_options.include_usage"),
         ({"tools": [{"type": "function", "function": {"name": "f"}}]}, "tools"),
         ({"max_tokens": 0}, "max_tokens"),
         ({"max_completion_tokens": "5"}, "max_completion_tokens"),
@@ -281,3 +284,77 @@ def test_queue_full_returns_429() -> None:
     assert err["code"] == "queue_full"
     assert "queue is full" in err["message"]
     engine.stop()
+
+
+@pytest.mark.parametrize("stop", [None, ["AB", "ABC"], ["@AB", "BCD"], ["?@"]])
+def test_stream_matches_json_and_never_leaks_stop(client: TestClient, stop) -> None:
+    payload = body(max_tokens=10, stop=stop)
+    expected = client.post(URL, json=payload).json()
+    response = client.post(
+        URL, json={**payload, "stream": True, "stream_options": {"include_usage": True}}
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    *lines, done = [line for line in response.text.splitlines() if line]
+    assert done == "data: [DONE]"
+    chunks = [json.loads(line.removeprefix("data: ")) for line in lines]
+    assert {chunk["object"] for chunk in chunks} == {"chat.completion.chunk"}
+    assert len({chunk["id"] for chunk in chunks}) == 1
+    assert chunks[0]["choices"][0]["delta"] == {"role": "assistant"}
+    text = "".join(chunk["choices"][0]["delta"]["content"] for chunk in chunks[1:-2])
+    assert text == expected["choices"][0]["message"]["content"]
+    assert chunks[-2]["choices"][0]["finish_reason"] == expected["choices"][0]["finish_reason"]
+    assert chunks[-1]["choices"] == []
+    assert chunks[-1]["usage"] == expected["usage"]
+
+
+def test_stream_disconnect_cancels_running_request() -> None:
+    class GatedDecode(FakeStepRunner):
+        def decode(self, requests):
+            entered.set()
+            assert release.wait(5)
+            return super().decode(requests)
+
+    entered, release = threading.Event(), threading.Event()
+    served = build_served_model(load_config({}))
+    engine = served.engine
+    engine.scheduler.runner = GatedDecode()
+    app = create_app(served)
+
+    async def disconnect_after_token():
+        incoming = asyncio.Queue()
+        await incoming.put({"type": "http.request", "body": json.dumps(body(stream=True)).encode()})
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+            if b'"content"' in message.get("body", b""):
+                assert await asyncio.to_thread(entered.wait, 5)
+                assert engine.scheduler.allocator.stats().blocks_in_use > 0
+                await incoming.put({"type": "http.disconnect"})
+
+        await asyncio.wait_for(
+            app(
+                {
+                    "type": "http",
+                    "asgi": {"spec_version": "2.4"},
+                    "method": "POST",
+                    "path": URL,
+                    "headers": [],
+                    "query_string": b"",
+                },
+                incoming.get,
+                send,
+            ),
+            timeout=5,
+        )
+        assert not any(b"[DONE]" in message.get("body", b"") for message in sent)
+
+    try:
+        asyncio.run(disconnect_after_token())
+        release.set()
+        assert engine.submit([1], 1).result(5).token_ids == [2]
+        assert engine.scheduler.allocator.stats().blocks_in_use == 0
+    finally:
+        release.set()
+        engine.stop()
