@@ -113,7 +113,7 @@ def parse_chat_request(body: Any) -> ChatRequest:
         if not isinstance(m, dict):
             raise _bad(f"messages[{i}]", f"messages[{i}] must be an object")
         role = m.get("role")
-        if role not in ALLOWED_ROLES:
+        if not isinstance(role, str) or role not in ALLOWED_ROLES:
             raise _bad(
                 f"messages[{i}].role",
                 f"messages[{i}].role must be one of system, user, assistant",
@@ -382,6 +382,11 @@ def create_app(served: ServedModel) -> FastAPI:
         except asyncio.CancelledError:
             delivery.finish(499, "cancelled")
             raise
+        except APIError:
+            raise
+        except Exception as err:  # noqa: BLE001 - do not expose engine errors to clients
+            log.error("chat generation failed (%s)", type(err).__name__)
+            raise APIError(500, "generation failed", type_="server_error") from None
         duration_s = time.perf_counter() - started
 
         text = served.tokenizer.decode(result.token_ids)

@@ -252,7 +252,8 @@ class _GatedRunner(FakeStepRunner):
         return super().prefill(request)
 
 
-def test_queue_full_returns_429() -> None:
+@pytest.mark.parametrize("stream", [False, True])
+def test_queue_full_returns_429(stream: bool) -> None:
     runner = _GatedRunner()
     scheduler = Scheduler(BlockAllocator(64, 4), runner, frozenset(), 1, 1)
     engine = BatchedEngine(scheduler, max_context=4096)
@@ -270,9 +271,11 @@ def test_queue_full_returns_429() -> None:
     async def scenario() -> list[httpx.Response]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            first = asyncio.create_task(client.post(URL, json=body()))
+            first = asyncio.create_task(client.post(URL, json=body(stream=stream)))
             await asyncio.to_thread(runner.entered.wait, 30)  # A is running, loop is busy
-            rest = [asyncio.create_task(client.post(URL, json=body())) for _ in range(2)]
+            rest = [
+                asyncio.create_task(client.post(URL, json=body(stream=stream))) for _ in range(2)
+            ]
             while engine._inbox.qsize() < 2:  # B and C are submitted, not yet drained
                 await asyncio.sleep(0.01)
             runner.release.set()
@@ -349,6 +352,11 @@ def test_stream_disconnect_cancels_running_request() -> None:
             timeout=5,
         )
         assert not any(b"[DONE]" in message.get("body", b"") for message in sent)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            metrics = await client.get("/metrics")
+        assert 'requests_total{finish_reason="cancelled",status="499"} 1.0' in metrics.text
 
     try:
         asyncio.run(disconnect_after_token())
