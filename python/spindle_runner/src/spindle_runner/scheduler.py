@@ -68,6 +68,7 @@ class Request:
     reserved_blocks: int = 0
     on_token: TokenHandler | None = None
     submitted_at: float = field(default_factory=perf_counter)
+    error: Exception | None = None
 
 
 class StepRunner(Protocol):
@@ -172,7 +173,7 @@ class Scheduler:
             self._observe_state()
             self._accept(request, self.runner.prefill(request), finished)
 
-        decoding = [r for r in self.running if r.finish_reason is None]
+        decoding = [r for r in self.running if r.finish_reason is None and r.error is None]
         if decoding:
             for r in decoding:
                 self.allocator.append_tokens(r.request_id, 1)
@@ -222,7 +223,12 @@ class Scheduler:
             self.metrics.tokens.inc()
         eos = token in self.eos_token_ids
         at_limit = len(request.output) >= request.max_new_tokens
-        stop = request.on_token is not None and request.on_token(token, eos or at_limit)
+        try:
+            stop = request.on_token is not None and request.on_token(token, eos or at_limit)
+        except Exception as err:  # noqa: BLE001 - a request callback owns its failure
+            request.error = err
+            finished.append(request)
+            return
         if eos or stop:
             request.finish_reason = "stop"
         elif request.should_stop is not None and request.should_stop(request.output):
