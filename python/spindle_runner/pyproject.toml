@@ -1,17 +1,41 @@
 [project]
 name = "spindle-runner"
 version = "0.0.0"
-description = "Spindle model runner (M0: config and a deterministic fake provider only)."
+description = "Spindle model runner: Python reference engine and OpenAI-style server."
 authors = [{ name = "Vijay Chamakuri" }]
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastapi>=0.165.2",
+    "huggingface-hub>=2.6.0",
+    "safetensors>=0.8.0",
+    "torch>=2.15.0",
+    "transformers>=5.27.0",
+    "uvicorn>=0.56.0",
+]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
+
+[project.scripts]
+spindle-runner-serve = "spindle_runner.server:main"
+
+[tool.uv]
+# Lock only for the platforms Spindle runs on (Mac dev, Linux CI).
+environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
+
+[[tool.uv.index]]
+# Official PyTorch CPU-only wheels. Used on Linux (CI) so no CUDA wheels are downloaded.
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
@@ -29,3 +53,7 @@ quote-style = "double"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not real_model'"
+markers = [
+    "real_model: needs the real Qwen2.5-0.5B-Instruct weights (downloads ~1 GB); skipped by default",
+]
