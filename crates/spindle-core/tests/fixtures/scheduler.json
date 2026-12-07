@@ -1,0 +1,299 @@
+{
+  "blocks": 5,
+  "block_size": 16,
+  "max_batch": 3,
+  "max_queue": 3,
+  "trace": [
+    {
+      "op": "submit",
+      "id": 1,
+      "prompt_len": 16,
+      "last": 50,
+      "max_new": 5,
+      "stop": null
+    },
+    {
+      "op": "submit",
+      "id": 2,
+      "prompt_len": 33,
+      "last": 80,
+      "max_new": 19,
+      "stop": null
+    },
+    {
+      "op": "submit",
+      "id": 3,
+      "prompt_len": 2,
+      "last": 255,
+      "max_new": 4,
+      "stop": null
+    },
+    {
+      "op": "submit",
+      "id": 4,
+      "prompt_len": 1,
+      "last": 0,
+      "max_new": 1,
+      "stop": null,
+      "error": "queue_full"
+    },
+    {
+      "op": "step",
+      "phases": [
+        {
+          "phase": "prefill",
+          "id": 1,
+          "blocks": [
+            0
+          ],
+          "live": 16,
+          "token": 51
+        },
+        {
+          "phase": "decode",
+          "id": 1,
+          "blocks": [
+            0,
+            1
+          ],
+          "live": 17,
+          "token": 52
+        }
+      ],
+      "finished": [],
+      "stats": {
+        "batch_size": 1,
+        "blocks_in_use": 2,
+        "live_tokens": 17,
+        "kv_waste": 0.46875,
+        "contiguous_waste": 0.15
+      },
+      "waiting": [
+        2,
+        3
+      ],
+      "running": [
+        1
+      ]
+    },
+    {
+      "op": "cancel",
+      "id": 2,
+      "removed": true
+    },
+    {
+      "op": "submit",
+      "id": 5,
+      "prompt_len": 80,
+      "last": 0,
+      "max_new": 1,
+      "stop": null,
+      "error": "too_large"
+    },
+    {
+      "op": "submit",
+      "id": 6,
+      "prompt_len": 15,
+      "last": 5,
+      "max_new": 9,
+      "stop": 8
+    },
+    {
+      "op": "step",
+      "phases": [
+        {
+          "phase": "prefill",
+          "id": 3,
+          "blocks": [
+            2
+          ],
+          "live": 2,
+          "token": 0
+        },
+        {
+          "phase": "prefill",
+          "id": 6,
+          "blocks": [
+            3
+          ],
+          "live": 15,
+          "token": 6
+        },
+        {
+          "phase": "decode",
+          "id": 1,
+          "blocks": [
+            0,
+            1
+          ],
+          "live": 18,
+          "token": 53
+        },
+        {
+          "phase": "decode",
+          "id": 6,
+          "blocks": [
+            3
+          ],
+          "live": 16,
+          "token": 7
+        }
+      ],
+      "finished": [
+        [
+          3,
+          "stop"
+        ]
+      ],
+      "stats": {
+        "batch_size": 3,
+        "blocks_in_use": 4,
+        "live_tokens": 36,
+        "kv_waste": 0.4375,
+        "contiguous_waste": 0.25
+      },
+      "waiting": [],
+      "running": [
+        1,
+        6
+      ]
+    },
+    {
+      "op": "cancel",
+      "id": 1,
+      "removed": true
+    },
+    {
+      "op": "cancel",
+      "id": 1,
+      "removed": false
+    },
+    {
+      "op": "submit",
+      "id": 7,
+      "prompt_len": 32,
+      "last": 0,
+      "max_new": 1,
+      "stop": null
+    },
+    {
+      "op": "submit",
+      "id": 8,
+      "prompt_len": 15,
+      "last": 254,
+      "max_new": 4,
+      "stop": null
+    },
+    {
+      "op": "step",
+      "phases": [
+        {
+          "phase": "prefill",
+          "id": 7,
+          "blocks": [
+            4,
+            2
+          ],
+          "live": 32,
+          "token": 1
+        },
+        {
+          "phase": "decode",
+          "id": 6,
+          "blocks": [
+            3,
+            0
+          ],
+          "live": 17,
+          "token": 8
+        }
+      ],
+      "finished": [
+        [
+          7,
+          "length"
+        ],
+        [
+          6,
+          "stop"
+        ]
+      ],
+      "stats": {
+        "batch_size": 2,
+        "blocks_in_use": 4,
+        "live_tokens": 49,
+        "kv_waste": 0.234375,
+        "contiguous_waste": 0.10909090909090909
+      },
+      "waiting": [
+        8
+      ],
+      "running": []
+    },
+    {
+      "op": "step",
+      "phases": [
+        {
+          "phase": "prefill",
+          "id": 8,
+          "blocks": [
+            1
+          ],
+          "live": 15,
+          "token": 255
+        },
+        {
+          "phase": "decode",
+          "id": 8,
+          "blocks": [
+            1
+          ],
+          "live": 16,
+          "token": 0
+        }
+      ],
+      "finished": [
+        [
+          8,
+          "stop"
+        ]
+      ],
+      "stats": {
+        "batch_size": 1,
+        "blocks_in_use": 1,
+        "live_tokens": 16,
+        "kv_waste": 0.0,
+        "contiguous_waste": 0.1111111111111111
+      },
+      "waiting": [],
+      "running": []
+    },
+    {
+      "op": "submit",
+      "id": 1,
+      "prompt_len": 1,
+      "last": 3,
+      "max_new": 3,
+      "stop": null
+    },
+    {
+      "op": "cancel",
+      "id": 1,
+      "removed": true
+    },
+    {
+      "op": "step",
+      "phases": [],
+      "finished": [],
+      "stats": {
+        "batch_size": 0,
+        "blocks_in_use": 0,
+        "live_tokens": 0,
+        "kv_waste": 0.0,
+        "contiguous_waste": 0.0
+      },
+      "waiting": [],
+      "running": []
+    }
+  ]
+}
