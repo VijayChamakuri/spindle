@@ -23,7 +23,7 @@ drives it from one thread.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -37,6 +37,7 @@ from spindle_runner.kv_blocks import (
 from spindle_runner.providers import FinishReason, StopCheck
 
 RequestState = Literal["waiting", "running", "finished", "cancelled"]
+TokenHandler = Callable[[int, bool], bool]
 
 
 class SchedulerError(RuntimeError):
@@ -61,6 +62,7 @@ class Request:
     finish_reason: FinishReason | None = None
     state: RequestState = "waiting"
     reserved_blocks: int = 0
+    on_token: TokenHandler | None = None
 
 
 class StepRunner(Protocol):
@@ -197,11 +199,14 @@ class Scheduler:
 
     def _accept(self, request: Request, token: int, finished: list[Request]) -> None:
         request.output.append(token)
-        if token in self.eos_token_ids:
+        eos = token in self.eos_token_ids
+        at_limit = len(request.output) >= request.max_new_tokens
+        stop = request.on_token is not None and request.on_token(token, eos or at_limit)
+        if eos or stop:
             request.finish_reason = "stop"
         elif request.should_stop is not None and request.should_stop(request.output):
             request.finish_reason = "stop"
-        elif len(request.output) >= request.max_new_tokens:
+        elif at_limit:
             request.finish_reason = "length"
         else:
             return
