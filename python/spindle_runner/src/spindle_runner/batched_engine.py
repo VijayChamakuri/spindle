@@ -50,23 +50,36 @@ class PagedModelRunner:
         self.pool = pool
         self.device = model.embed.weight.device
 
-    @torch.inference_mode()
     def prefill(self, request: Request) -> int:
-        n = len(request.prompt_ids)
-        view = PagedBatchView(self.pool, [Segment(request.request_id, 0, n)])
-        ids = torch.tensor(request.prompt_ids, dtype=torch.long, device=self.device)
-        logits = self.model(ids, torch.arange(n, device=self.device), cache=view, last_only=True)
-        return int(torch.argmax(logits[-1]).item())
+        return self.prefill_tokens(
+            request.prompt_ids, Segment(request.request_id, 0, len(request.prompt_ids))
+        )
 
     @torch.inference_mode()
+    def prefill_tokens(self, prompt: list[int], segment: Segment) -> int:
+        view = PagedBatchView(self.pool, [segment])
+        ids = torch.tensor(prompt, dtype=torch.long, device=self.device)
+        logits = self.model(
+            ids, torch.arange(len(prompt), device=self.device), cache=view, last_only=True
+        )
+        return int(torch.argmax(logits[-1]).item())
+
     def decode(self, requests: Sequence[Request]) -> list[int]:
         alloc = self.pool.allocator
+        assert alloc is not None
         starts = [alloc.num_tokens(r.request_id) - 1 for r in requests]
-        view = PagedBatchView(
-            self.pool, [Segment(r.request_id, s, 1) for r, s in zip(requests, starts, strict=True)]
+        return self.decode_tokens(
+            [r.output[-1] for r in requests],
+            [Segment(r.request_id, s, 1) for r, s in zip(requests, starts, strict=True)],
         )
-        ids = torch.tensor([r.output[-1] for r in requests], dtype=torch.long, device=self.device)
-        positions = torch.tensor(starts, dtype=torch.long, device=self.device)
+
+    @torch.inference_mode()
+    def decode_tokens(self, tokens: list[int], segments: list[Segment]) -> list[int]:
+        view = PagedBatchView(self.pool, segments)
+        ids = torch.tensor(tokens, dtype=torch.long, device=self.device)
+        positions = torch.tensor(
+            [seg.start for seg in segments], dtype=torch.long, device=self.device
+        )
         logits = self.model(ids, positions, cache=view)
         return torch.argmax(logits, dim=-1).tolist()
 
@@ -178,19 +191,36 @@ class BatchedEngine:
             self._thread.start()
 
     def _loop(self) -> None:
+        try:
+            self._run_steps()
+        finally:
+            with self._start_lock:
+                self._stopping = True
+            error = RequestCancelledError("engine stopped")
+            self._fail_all(error)
+            while True:
+                try:
+                    item = self._inbox.get_nowait()
+                except queue.Empty:
+                    break
+                if isinstance(item, _Submit):
+                    if item.accepted is not None:
+                        _resolve(item.accepted, error=error)
+                    _resolve(item.future, error=error)
+            with self._start_lock:
+                self._thread = None
+                self._stopping = False
+
+    def _run_steps(self) -> None:
         while True:
             block = not self.scheduler.has_work()
             if not self._drain(block):
-                self._fail_all(RequestCancelledError("engine stopped"))
-                with self._start_lock:
-                    self._thread = None
-                    self._stopping = False
                 return
             if not self.scheduler.has_work():
                 continue
             try:
                 finished = self.scheduler.step()
-            except BaseException as err:  # noqa: BLE001 - fail in-flight callers and keep serving
+            except Exception as err:  # noqa: BLE001 - fail in-flight callers and keep serving
                 log.error(
                     "engine step failed (%s); dropping in-flight requests", type(err).__name__
                 )
@@ -200,8 +230,11 @@ class BatchedEngine:
                 self.step_stats.append(self.scheduler.last_stats)
             for r in finished:
                 fut = self._futures.pop(r.request_id)
-                assert r.finish_reason is not None
-                _resolve(fut, GenerationResult(list(r.output), r.finish_reason))
+                if r.error is not None:
+                    _resolve(fut, error=r.error)
+                else:
+                    assert r.finish_reason is not None
+                    _resolve(fut, GenerationResult(list(r.output), r.finish_reason))
 
     def _drain(self, block: bool) -> bool:
         """Apply queued commands; return False when asked to stop."""

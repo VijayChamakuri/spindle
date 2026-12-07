@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
 
+use reqwest::Url;
+
 /// Bind address variable name.
 pub const BIND_ADDR_VAR: &str = "SPINDLE_BIND_ADDR";
 /// Gateway port variable name.
@@ -33,9 +35,7 @@ const SECRET_MARKERS: [&str; 4] = ["KEY", "TOKEN", "SECRET", "PASSWORD"];
 pub enum Providers {
     /// Deterministic fakes: no model weights, no network, no cost.
     Fake,
-    /// The real model, run by the Python model runner. The gateway behaves the same
-    /// either way until it starts forwarding requests; accepting the value lets one
-    /// shared `.env` configure both processes.
+    /// The real model, run by the Python model worker.
     Local,
 }
 
@@ -60,6 +60,12 @@ pub struct Config {
     pub providers: Providers,
     /// `tracing` filter directive, for example `info` or `spindle_server=debug`.
     pub log: String,
+    pub worker_url: Url,
+    pub kv_block_size: usize,
+    pub kv_num_blocks: usize,
+    pub max_batch: usize,
+    pub max_queue: usize,
+    pub capture_steps: bool,
 }
 
 /// A configuration variable held a value that could not be parsed.
@@ -75,7 +81,7 @@ pub struct ConfigError {
 
 impl ConfigError {
     fn new(var: &str, expected: &'static str, raw: &str) -> Self {
-        let shown_value = if is_secret_name(var) {
+        let shown_value = if is_secret_name(var) || var == "SPINDLE_WORKER_URL" {
             None
         } else {
             Some(raw.to_owned())
@@ -127,6 +133,24 @@ where
     }
 }
 
+fn parse_worker_url(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    let ip = url
+        .host_str()?
+        .trim_matches(['[', ']'])
+        .parse::<IpAddr>()
+        .ok()?;
+    (url.scheme() == "http"
+        && ip.is_loopback()
+        && url.port().is_some_and(|port| port != 0)
+        && url.path() == "/"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
 impl Config {
     /// Parses configuration from an arbitrary lookup function.
     pub fn from_lookup<L>(lookup: L) -> Result<Self, ConfigError>
@@ -136,8 +160,8 @@ impl Config {
         let bind_addr = parse_var(
             &lookup,
             BIND_ADDR_VAR,
-            "an IPv4 or IPv6 address such as 127.0.0.1",
-            |s| s.parse::<IpAddr>().ok(),
+            "a loopback IPv4 or IPv6 address such as 127.0.0.1",
+            |s| s.parse::<IpAddr>().ok().filter(IpAddr::is_loopback),
         )?
         .unwrap_or_else(|| DEFAULT_BIND_ADDR.parse().expect("valid default address"));
 
@@ -173,11 +197,75 @@ impl Config {
         )?
         .unwrap_or_else(|| DEFAULT_LOG.to_owned());
 
+        let worker_port = parse_var(
+            &lookup,
+            "SPINDLE_RUNNER_PORT",
+            "an integer port between 1 and 65535",
+            |s| s.parse::<u16>().ok().filter(|p| *p != 0),
+        )?
+        .unwrap_or(8802);
+        let worker_url = parse_var(
+            &lookup,
+            "SPINDLE_WORKER_URL",
+            "a loopback HTTP origin without credentials",
+            parse_worker_url,
+        )?
+        .unwrap_or_else(|| {
+            Url::parse(&format!("http://127.0.0.1:{worker_port}")).expect("valid worker origin")
+        });
+        let kv_block_size = parse_var(
+            &lookup,
+            "SPINDLE_KV_BLOCK_SIZE",
+            "a power of 2 between 1 and 256",
+            |s| {
+                s.parse::<usize>()
+                    .ok()
+                    .filter(|n| n.is_power_of_two() && *n <= 256)
+            },
+        )?
+        .unwrap_or(16);
+        let bounded = |var, expected, default, limit| {
+            parse_var(&lookup, var, expected, |s| {
+                s.parse::<usize>().ok().filter(|n| (1..=limit).contains(n))
+            })
+            .map(|value| value.unwrap_or(default))
+        };
+        let kv_num_blocks = bounded(
+            "SPINDLE_KV_NUM_BLOCKS",
+            "an integer between 1 and 1000000",
+            1024,
+            1_000_000,
+        )?;
+        let max_batch = bounded(
+            "SPINDLE_MAX_BATCH_SIZE",
+            "an integer between 1 and 1024",
+            8,
+            1024,
+        )?;
+        let max_queue = bounded(
+            "SPINDLE_MAX_QUEUE",
+            "an integer between 1 and 100000",
+            64,
+            100_000,
+        )?;
+        let capture_steps = parse_var(&lookup, "SPINDLE_CAPTURE_STEPS", "0 or 1", |s| match s {
+            "0" => Some(false),
+            "1" => Some(true),
+            _ => None,
+        })?
+        .unwrap_or(false);
+
         Ok(Self {
             bind_addr,
             gateway_port,
             providers,
             log,
+            worker_url,
+            kv_block_size,
+            kv_num_blocks,
+            max_batch,
+            max_queue,
+            capture_steps,
         })
     }
 

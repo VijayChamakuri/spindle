@@ -34,12 +34,12 @@ Flow:
 6. Free or preempt: finished requests release blocks; under pressure the scheduler preempts the lowest-priority request and recomputes or swaps it.
 
 Stack:
-- Core: Rust (tokio, axum, PyO3 or gRPC to workers), proptest, loom, criterion.
+- Core: Rust (tokio, axum, loopback HTTP to the Python worker), proptest, loom.
 - Model side: Python, PyTorch, Triton, safetensors, optional CUDA C++ kernel.
 - Ops: Docker, Prometheus, Grafana, GitHub Actions (CPU CI) plus a rented GPU for benchmark jobs.
 - Baselines: Hugging Face generate, vLLM, llama.cpp on the same hardware and prompts.
 
-Rust to Python boundary: OPEN, decided in an ADR at M4 (see ADR 0001).
+Rust to Python boundary: separate processes over loopback HTTP with JSON (see ADR 0006).
 Repo layout: Cargo.toml (workspace); crates/spindle-core (scheduler, KV block manager, radix cache); crates/spindle-server (axum gateway, SSE, metrics); python/spindle_runner (model runner, Triton kernels, uv project); bench/ (load generator, traces, baseline runners); results/ (raw JSON); infra/docker-compose.yml; docs/adr/, docs/design/; .github/workflows/ci.yml.
 Local ports (this Mac runs other projects; never bind default ports): gateway 8801, model-runner worker 8802, HF baseline (bench only) 8803, Prometheus 9092, Grafana 3400; compose project name spindle; all bound to 127.0.0.1; each overridable from .env.
 
@@ -56,36 +56,34 @@ Local ports (this Mac runs other projects; never bind default ports): gateway 88
 ## 4. Current state
 (Updated by every PR.)
 
-M0 (foundation), M1 (Python reference engine) and M2 (continuous batching and
-block KV) are merged. M3 adds runner SSE streaming, Prometheus metrics, an HTTP
-load generator, a serial Hugging Face baseline server, and generated benchmark
-tables. The runner serves HTTP on 127.0.0.1:8802 and the benchmark-only HF server
-on 127.0.0.1:8803. The Rust gateway exposes health and metrics, including its
-build commit SHA. It starts forwarding in M4.
+M0 through M3 are merged. M4 adds the Rust FIFO scheduler and paged KV block
+allocator, a separate Python worker, and a provisioned Grafana dashboard.
+The gateway serves chat JSON, chat SSE, model discovery, health and metrics on
+127.0.0.1:8801. It sends Rust-owned block tables to the worker on
+127.0.0.1:8802 over loopback HTTP. The worker keeps the chat template,
+tokenization, incremental detokenization, stop matching and the gather-and-pad
+PyTorch forward pass. The default standalone Python runner can serve on 8802
+for the baseline. Serial HF `generate` serves the benchmark on 8803.
 
-The Python engine retains FIFO admission, lazy block allocation and the
-gather-and-pad PyTorch forward pass. Cancelling a caller future or disconnecting
-a stream frees its blocks at a scheduler boundary. The allocator keeps a bounded
-history of recent frees. Streaming and stop matching use incremental UTF-8
-decoding for the fake and Qwen byte-level tokenizers.
+Admission reserves worst-case capacity with lazy physical allocation.
+Disconnects cancel at a scheduler boundary, and the engine settles callers
+on shutdown. The Python scheduler fixture, property tests, loom races, and the
+fake-worker HTTP check run in CI. Prometheus scrapes both processes and the
+Grafana dashboard displays gateway latency, queue, KV, and worker timing.
 
-The golden checks and M2 in-process throughput results live in results/m1/
-and results/m2/. On the M3 localhost SSE sweep (Apple M2 CPU, float32),
-Spindle's throughput ratios against serial HF at matching concurrency were
-0.94x at 1, 1.34x at 4, 2.05x at 8, 3.39x at 16. Spindle loses at concurrency 1.
-At concurrency 16, Spindle's median-run p50 TTFT was
-705.83 ms and HF's was 31111.80 ms. Spindle's p99 inter-token gap
-was 1071.63 ms and HF's was 52.01 ms. Per-prompt token
-counts agreed across all measured runs. [Spindle JSON](results/m3/latency-mac-cpu-spindle.json),
-[Hugging Face JSON](results/m3/latency-mac-cpu-hf-generate.json)
+The pinned Qwen gateway golden matched 20 prompts and 861 tokens against
+the frozen Hugging Face reference. Run
+`uv run --project python/spindle_runner python bench/golden.py --gateway`
+with the local worker and gateway up.
+[Gateway golden JSON](results/m4/golden-gateway-mac-cpu.json)
 
-[BENCHMARKS.md](BENCHMARKS.md) is generated from committed JSON and links the
-measurement commands and raw samples.
+M4 missed the stop rule. Rust had lower median scheduler overhead at every batch size. Rust-to-Python HTTP throughput was 0.98422x at 1, 0.95005x at 4, 0.81526x at 8, 0.91069x at 16 concurrent clients. The throughput ratio fell below 0.95x at concurrency levels 8 and 16. The fixed sweep ran with `uv run --project python/spindle_runner python bench/latency_m4.py`.
+[Rust HTTP JSON](results/m4/latency-mac-cpu-spindle-rust.json) · [Python HTTP JSON](results/m4/latency-mac-cpu-spindle-python.json) · [Hugging Face HTTP JSON](results/m4/latency-mac-cpu-hf-generate.json)
 
-Still planned: the Rust allocator and scheduler, gateway forwarding and Grafana
-dashboard (M4), Triton paged attention (M5), prefix caching, chunked prefill,
-preemption and swap (M6), sampling and constrained decoding (M7), and tool
-calling (M8). SPINDLE_WORKER_PORT stays reserved for the M4 boundary decision.
+The generated [BENCHMARKS.md](BENCHMARKS.md) links all benchmark commands
+and raw data. Still planned are Triton paged attention (M5), prefix caching,
+chunked prefill, preemption and swap (M6), sampling and constrained decoding
+(M7), and tool calling (M8).
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.

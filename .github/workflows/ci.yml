@@ -29,6 +29,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo test
         run: cargo test --workspace --locked
+        env:
+          PROPTEST_CASES: "256"
+      - name: Loom lifecycle races
+        run: cargo test -p spindle-core --locked --test loom
+        env:
+          RUSTFLAGS: "--cfg loom"
+      - name: Compile cargo benchmarks
+        run: cargo bench --workspace --locked --no-run
 
   python:
     runs-on: ubuntu-latest
@@ -50,6 +58,17 @@ jobs:
         run: uv run ruff format --check .
       - name: pytest
         run: uv run pytest -q
+      - name: Validate the Python scheduler fixture
+        run: |
+          uv run python ../../scripts/gen_scheduler_fixture.py
+          git diff --exit-code -- ../../crates/spindle-core/tests/fixtures/
+      - name: Build the gateway
+        run: |
+          rustup toolchain install
+          cargo build --locked -p spindle-server
+      - name: Fake worker gateway smoke test
+        working-directory: .
+        run: uv run --project python/spindle_runner python scripts/check_gateway.py
       - name: Validate generated benchmark tables
         run: |
           uv run python ../../scripts/gen_benchmarks.py

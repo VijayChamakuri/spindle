@@ -21,6 +21,7 @@ DTYPE_VAR = "SPINDLE_DTYPE"
 MAX_NEW_TOKENS_VAR = "SPINDLE_MAX_NEW_TOKENS"
 RUNNER_BIND_ADDR_VAR = "SPINDLE_RUNNER_BIND_ADDR"
 RUNNER_PORT_VAR = "SPINDLE_RUNNER_PORT"
+RUNNER_MODE_VAR = "SPINDLE_RUNNER_MODE"
 KV_BLOCK_SIZE_VAR = "SPINDLE_KV_BLOCK_SIZE"
 KV_NUM_BLOCKS_VAR = "SPINDLE_KV_NUM_BLOCKS"
 MAX_BATCH_SIZE_VAR = "SPINDLE_MAX_BATCH_SIZE"
@@ -39,6 +40,7 @@ DEFAULT_DTYPE = "float32"
 DEFAULT_MAX_NEW_TOKENS = 256
 DEFAULT_RUNNER_BIND_ADDR = "127.0.0.1"
 DEFAULT_RUNNER_PORT = 8802
+DEFAULT_RUNNER_MODE = "standalone"
 DEFAULT_KV_BLOCK_SIZE = 16
 DEFAULT_KV_NUM_BLOCKS = 1024
 DEFAULT_MAX_BATCH_SIZE = 8
@@ -117,8 +119,7 @@ def _power_of_two(lo: int, hi: int) -> Callable[[str], int | None]:
 
 
 def _ip(s: str) -> str | None:
-    ipaddress.ip_address(s)
-    return s
+    return s if ipaddress.ip_address(s).is_loopback else None
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,7 @@ class RunnerConfig:
     max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS
     bind_addr: str = DEFAULT_RUNNER_BIND_ADDR
     port: int = DEFAULT_RUNNER_PORT
+    mode: str = DEFAULT_RUNNER_MODE
     kv_block_size: int = DEFAULT_KV_BLOCK_SIZE
     kv_num_blocks: int = DEFAULT_KV_NUM_BLOCKS
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE
@@ -196,7 +198,7 @@ def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
         bind_addr=parse_var(
             source,
             RUNNER_BIND_ADDR_VAR,
-            "an IPv4 or IPv6 address such as 127.0.0.1",
+            "a loopback IPv4 or IPv6 address such as 127.0.0.1",
             _ip,
             DEFAULT_RUNNER_BIND_ADDR,
         ),
@@ -206,6 +208,13 @@ def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
             "an integer port between 1 and 65535",
             _int_in(1, 65535),
             DEFAULT_RUNNER_PORT,
+        ),
+        mode=parse_var(
+            source,
+            RUNNER_MODE_VAR,
+            "one of [standalone, worker]",
+            _one_of(frozenset({"standalone", "worker"})),
+            DEFAULT_RUNNER_MODE,
         ),
         kv_block_size=parse_var(
             source,
