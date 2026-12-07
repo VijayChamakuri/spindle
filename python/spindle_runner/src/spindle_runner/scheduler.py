@@ -25,7 +25,8 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from time import perf_counter
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from spindle_runner.kv_blocks import (
     BlockAllocator,
@@ -35,6 +36,9 @@ from spindle_runner.kv_blocks import (
     contiguous_waste,
 )
 from spindle_runner.providers import FinishReason, StopCheck
+
+if TYPE_CHECKING:
+    from spindle_runner.metrics import RunnerMetrics
 
 RequestState = Literal["waiting", "running", "finished", "cancelled"]
 TokenHandler = Callable[[int, bool], bool]
@@ -63,6 +67,7 @@ class Request:
     state: RequestState = "waiting"
     reserved_blocks: int = 0
     on_token: TokenHandler | None = None
+    submitted_at: float = field(default_factory=perf_counter)
 
 
 class StepRunner(Protocol):
@@ -108,6 +113,7 @@ class Scheduler:
         self.running: list[Request] = []
         self.reserved_blocks = 0
         self.last_stats: StepStats | None = None
+        self.metrics: RunnerMetrics | None = None
 
     # -- submission --------------------------------------------------------------------
 
@@ -131,6 +137,7 @@ class Scheduler:
             raise QueueFullError(f"the waiting queue is full ({self.max_queue} requests)")
         request.state = "waiting"
         self.waiting.append(request)
+        self._observe_state()
 
     def cancel(self, request_id: RequestId) -> Request | None:
         """Cancel a waiting or running request and free its blocks."""
@@ -138,11 +145,13 @@ class Scheduler:
             if r.request_id == request_id:
                 self.waiting.remove(r)
                 r.state = "cancelled"
+                self._observe_state()
                 return r
         for r in self.running:
             if r.request_id == request_id:
                 self._release(r)
                 r.state = "cancelled"
+                self._observe_state()
                 return r
         return None
 
@@ -154,14 +163,20 @@ class Scheduler:
     def step(self) -> list[Request]:
         """Run one scheduler step; return the requests that finished in it."""
         finished: list[Request] = []
-        for request in self._admit():
+        admitted = self._admit()
+        if self.metrics is not None:
+            self.metrics.batch_size.observe(len(self.running))
+            self._observe_state()
+        for request in admitted:
             self.allocator.allocate(request.request_id, len(request.prompt_ids))
+            self._observe_state()
             self._accept(request, self.runner.prefill(request), finished)
 
         decoding = [r for r in self.running if r.finish_reason is None]
         if decoding:
             for r in decoding:
                 self.allocator.append_tokens(r.request_id, 1)
+            self._observe_state()
             for r, token in zip(decoding, self.runner.decode(decoding), strict=True):
                 self._accept(r, token, finished)
 
@@ -169,6 +184,7 @@ class Scheduler:
         for r in finished:
             self._release(r)
             r.state = "finished"
+        self._observe_state()
         return finished
 
     def abort_all(self) -> list[Request]:
@@ -177,6 +193,7 @@ class Scheduler:
         for r in list(self.running):
             self._release(r)
         self.waiting.clear()
+        self._observe_state()
         for r in dropped:
             r.state = "cancelled"
         return dropped
@@ -195,10 +212,14 @@ class Scheduler:
             self.reserved_blocks += need
             self.running.append(request)
             admitted.append(request)
+            if self.metrics is not None:
+                self.metrics.queue.observe(perf_counter() - request.submitted_at)
         return admitted
 
     def _accept(self, request: Request, token: int, finished: list[Request]) -> None:
         request.output.append(token)
+        if self.metrics is not None:
+            self.metrics.tokens.inc()
         eos = token in self.eos_token_ids
         at_limit = len(request.output) >= request.max_new_tokens
         stop = request.on_token is not None and request.on_token(token, eos or at_limit)
@@ -218,6 +239,12 @@ class Scheduler:
         self.running.remove(request)
         self.reserved_blocks -= request.reserved_blocks
         request.reserved_blocks = 0
+
+    def _observe_state(self) -> None:
+        if self.metrics is not None:
+            self.metrics.running.set(len(self.running))
+            self.metrics.waiting.set(len(self.waiting))
+            self.metrics.kv_in_use.set(self.allocator.blocks_in_use)
 
     def _sample(self) -> StepStats:
         stats = self.allocator.stats()

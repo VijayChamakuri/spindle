@@ -358,3 +358,33 @@ def test_stream_disconnect_cancels_running_request() -> None:
     finally:
         release.set()
         engine.stop()
+
+
+def test_metrics_describe_stream_and_reset_gauges(client: TestClient) -> None:
+    from prometheus_client.parser import text_string_to_metric_families
+
+    assert client.post(URL, json=body(max_tokens=3, stream=True)).status_code == 200
+    assert client.post(URL, json=body(max_tokens=0)).status_code == 400
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    samples = {
+        (
+            sample.name.removeprefix("spindle_runner_"),
+            tuple(sorted(sample.labels.items())),
+        ): sample.value
+        for family in text_string_to_metric_families(response.text)
+        for sample in family.samples
+    }
+    assert samples["queue_time_seconds_count", ()] == 1
+    assert samples["batch_size_count", ()] == 2
+    assert samples["ttft_seconds_count", ()] == 1
+    assert samples["inter_token_latency_seconds_count", ()] == 2
+    assert samples["request_latency_seconds_count", ()] == 2
+    assert samples["generated_tokens_total", ()] == 3
+    assert samples["kv_blocks_total", ()] == 1024
+    assert samples["kv_blocks_in_use", ()] == 0
+    assert samples["running_requests", ()] == 0
+    assert samples["waiting_requests", ()] == 0
+    assert samples["requests_total", (("finish_reason", "length"), ("status", "200"))] == 1
+    assert samples["requests_total", (("finish_reason", "none"), ("status", "400"))] == 1
