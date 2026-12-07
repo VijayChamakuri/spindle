@@ -205,12 +205,13 @@ def create_worker_app(worker: ModelWorker) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict:
+        revision = worker.cfg.model_revision if worker.cfg.providers == "local" else None
         return {
             "status": "ok",
             "version": __version__,
             "mode": "worker",
             "model": worker.name,
-            "model_revision": worker.cfg.model_revision if worker.cfg.providers == "local" else None,
+            "model_revision": revision,
             "dtype": worker.cfg.dtype,
             "device": worker.cfg.device,
             "block_size": worker.cfg.kv_block_size,
