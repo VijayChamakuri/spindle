@@ -10,11 +10,15 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from spindle_runner.batched_engine import BatchedEngine, build_fake_engine, build_paged_engine
 from spindle_runner.config import RunnerConfig
 from spindle_runner.providers import FakeModelProvider, ModelProvider
 from spindle_runner.tokenizer import FakeTokenizer, Tokenizer
+
+if TYPE_CHECKING:
+    from spindle_runner.model.qwen2 import Qwen2Model
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +63,25 @@ def download_checkpoint(model_id: str, revision: str) -> Path:
     return Path(path)
 
 
+def load_local_model(cfg: RunnerConfig) -> tuple[Qwen2Model, frozenset[int], Tokenizer]:
+    import torch
+
+    from spindle_runner.model import load_eos_token_ids, load_model
+    from spindle_runner.tokenizer import HFTokenizer
+
+    dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}[
+        cfg.dtype
+    ]
+    if cfg.device == "mps" and not torch.backends.mps.is_available():
+        raise RuntimeError("SPINDLE_DEVICE=mps but the MPS backend is not available")
+
+    log.info("loading checkpoint model=%s revision=%s", cfg.model_id, cfg.model_revision)
+    path = download_checkpoint(cfg.model_id, cfg.model_revision)
+    model = load_model(path, dtype=dtype, device=cfg.device)
+    eos = load_eos_token_ids(path)
+    return model, eos, HFTokenizer(path)
+
+
 def build_served_model(cfg: RunnerConfig) -> ServedModel:
     if cfg.providers == "fake":
         return ServedModel(
@@ -77,22 +100,9 @@ def build_served_model(cfg: RunnerConfig) -> ServedModel:
             max_context=FAKE_CONTEXT,
         )
 
-    import torch
-
     from spindle_runner.engine import GreedyEngine
-    from spindle_runner.model import load_eos_token_ids, load_model
-    from spindle_runner.tokenizer import HFTokenizer
 
-    dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}[
-        cfg.dtype
-    ]
-    if cfg.device == "mps" and not torch.backends.mps.is_available():
-        raise RuntimeError("SPINDLE_DEVICE=mps but the MPS backend is not available")
-
-    log.info("loading checkpoint model=%s revision=%s", cfg.model_id, cfg.model_revision)
-    path = download_checkpoint(cfg.model_id, cfg.model_revision)
-    model = load_model(path, dtype=dtype, device=cfg.device)
-    eos = load_eos_token_ids(path)
+    model, eos, tokenizer = load_local_model(cfg)
     engine = GreedyEngine(model, eos)
     batched = build_paged_engine(
         model, eos, cfg.max_batch_size, cfg.max_queue, cfg.kv_block_size, cfg.kv_num_blocks
@@ -109,7 +119,7 @@ def build_served_model(cfg: RunnerConfig) -> ServedModel:
     return ServedModel(
         name=cfg.model_id,
         revision=cfg.model_revision,
-        tokenizer=HFTokenizer(path),
+        tokenizer=tokenizer,
         provider=engine,
         engine=batched,
         max_new_tokens=cfg.max_new_tokens,

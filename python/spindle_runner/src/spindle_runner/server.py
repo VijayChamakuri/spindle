@@ -38,7 +38,7 @@ from spindle_runner.providers import GenerationResult
 from spindle_runner.runtime import ServedModel, build_served_model
 from spindle_runner.scheduler import QueueFullError, RequestTooLargeError
 from spindle_runner.streaming import ChatEvents, CompletionText, event, first_stop, token_usage
-from spindle_runner.tokenizer import ChatMessage
+from spindle_runner.tokenizer import ChatMessage, Tokenizer
 
 log = logging.getLogger("spindle_runner.server")
 
@@ -183,6 +183,27 @@ def parse_chat_request(body: Any) -> ChatRequest:
     return ChatRequest(model, parsed, max_tokens, stop, stream is True, include_usage)
 
 
+def prepare_chat(
+    req: ChatRequest, name: str, tokenizer: Tokenizer, max_new_tokens: int, max_context: int
+) -> tuple[list[int], int]:
+    if req.model != name:
+        raise APIError(
+            404,
+            f"the model '{req.model}' does not exist; this server serves '{name}'",
+            param="model",
+            code="model_not_found",
+        )
+    prompt_ids = tokenizer.encode_chat(req.messages)
+    max_new = min(req.max_tokens or max_new_tokens, max_new_tokens)
+    if len(prompt_ids) + max_new > max_context:
+        raise _bad(
+            "messages",
+            f"prompt is {len(prompt_ids)} tokens; with max_tokens {max_new} it exceeds "
+            f"the context length of {max_context}",
+        )
+    return prompt_ids, max_new
+
+
 class DisconnectStreamingResponse(StreamingResponse):
     """Cancel the producer on disconnect, even when the next chunk is still pending."""
 
@@ -322,22 +343,9 @@ def create_app(served: ServedModel) -> FastAPI:
         except ValueError as err:
             raise _bad("body", "request body must be valid JSON") from err
         req = parse_chat_request(body)
-        if req.model != served.name:
-            raise APIError(
-                404,
-                f"the model '{req.model}' does not exist; this server serves '{served.name}'",
-                param="model",
-                code="model_not_found",
-            )
-
-        prompt_ids = served.tokenizer.encode_chat(req.messages)
-        max_new = min(req.max_tokens or served.max_new_tokens, served.max_new_tokens)
-        if len(prompt_ids) + max_new > served.max_context:
-            raise _bad(
-                "messages",
-                f"prompt is {len(prompt_ids)} tokens; with max_tokens {max_new} it exceeds "
-                f"the context length of {served.max_context}",
-            )
+        prompt_ids, max_new = prepare_chat(
+            req, served.name, served.tokenizer, served.max_new_tokens, served.max_context
+        )
 
         decoder = served.tokenizer.incremental_decoder() if req.stream or req.stop else None
 
@@ -450,14 +458,23 @@ def main() -> None:
         print(f"spindle-runner: configuration error: {err}", file=sys.stderr)
         raise SystemExit(2) from err
 
-    served = build_served_model(cfg)
-    app = create_app(served)
+    if cfg.mode == "worker":
+        from spindle_runner.worker import ModelWorker, create_worker_app
+
+        worker = ModelWorker(cfg)
+        app = create_worker_app(worker)
+        name = worker.name
+    else:
+        served = build_served_model(cfg)
+        app = create_app(served)
+        name = served.name
     log.info(
-        "spindle runner listening addr=%s port=%d providers=%s model=%s",
+        "spindle runner listening addr=%s port=%d providers=%s model=%s mode=%s",
         cfg.bind_addr,
         cfg.port,
         cfg.providers,
-        served.name,
+        name,
+        cfg.mode,
     )
     # uvicorn handles SIGINT and SIGTERM by finishing in-flight requests, then exiting.
     uvicorn.run(app, host=cfg.bind_addr, port=cfg.port, log_config=None, access_log=False)

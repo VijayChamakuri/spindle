@@ -30,6 +30,14 @@ async fn main() -> ExitCode {
         }
     };
 
+    let (state, engine) = match AppState::start(&config).await {
+        Ok(started) => started,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to initialize gateway");
+            return ExitCode::FAILURE;
+        }
+    };
+
     tracing::info!(
         %addr,
         version = env!("CARGO_PKG_VERSION"),
@@ -38,11 +46,23 @@ async fn main() -> ExitCode {
         "spindle gateway listening"
     );
 
-    let app = router(AppState::default());
-    if let Err(err) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+    let app = router(state.clone());
+    let signal_state = state.clone();
+    let served = axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            signal_state.shutdown();
+        })
+        .await;
+    state.shutdown();
+    if tokio::task::spawn_blocking(move || engine.join())
         .await
+        .map_or(true, |joined| joined.is_err())
     {
+        tracing::error!("engine thread exited unexpectedly");
+        return ExitCode::FAILURE;
+    }
+    if let Err(err) = served {
         tracing::error!(error = %err, "server error");
         return ExitCode::FAILURE;
     }
