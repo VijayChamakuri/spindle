@@ -4,22 +4,22 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M0 (foundation).** Nothing is measured yet. The gateway is a stub that serves `/healthz` and `/metrics`; there is no model, tokenizer, scheduler or KV allocator yet. The full blueprint, quality bar and milestone plan live in [AGENTS.md](AGENTS.md).
+**M1 (Python reference engine).** The Python model runner loads Qwen2.5-0.5B-Instruct with Spindle's own PyTorch forward pass and a hand-written contiguous KV cache, decodes greedily one request at a time, and serves an OpenAI-style `POST /v1/chat/completions` on port 8802. Its greedy output is checked token for token against Hugging Face `generate` (see [Results](#results)). There is no batching, paging, streaming or throughput measurement yet, and the Rust gateway is still the M0 stub. The full blueprint, quality bar and milestone plan live in [AGENTS.md](AGENTS.md).
 
 ## Architecture
 
-The planned components and how they connect. Only the gateway exists today, as a stub.
+The planned components and how they connect. The gateway is a stub; the tokenizer adapter, model runner and a greedy-only sampler exist as the M1 Python reference.
 
 ```mermaid
 flowchart LR
     client["client: OpenAI SDK<br/>planned"]
     gw["gw: HTTP gateway<br/>Rust, axum, SSE<br/>stub (M0)"]
-    tok["tok: Tokenizer<br/>plus grammar masks<br/>planned"]
+    tok["tok: Tokenizer<br/>plus grammar masks<br/>adapter (M1), grammar planned"]
     sched["sched: Scheduler<br/>Rust: batching, preemption<br/>planned"]
     kv["kv: KV block manager<br/>Rust: paging, radix cache<br/>planned"]
-    run["run: Model runner<br/>PyTorch, CUDA graphs<br/>planned"]
+    run["run: Model runner<br/>PyTorch, CUDA graphs<br/>Python reference (M1)"]
     kern["kern: Triton kernels<br/>paged attention<br/>planned"]
-    samp["samp: Sampler<br/>logits processors, spec decode<br/>planned"]
+    samp["samp: Sampler<br/>logits processors, spec decode<br/>greedy only (M1)"]
     prom["prom: Prometheus + Grafana<br/>latency, KV usage<br/>planned"]
     bench["bench: Benchmark harness<br/>traces, JSON results<br/>planned"]
 
@@ -69,6 +69,36 @@ A bad setting fails fast and names the variable:
 SPINDLE_GATEWAY_PORT=abc cargo run -p spindle-server
 ```
 
+Model runner tests, including the two that need the real model (the first run downloads it, see [Models](#models)):
+
+```sh
+cd ~/spindle/python/spindle_runner
+uv run pytest -q -m real_model
+```
+
+Model runner server with the real model (first start downloads the weights; stop it with Ctrl+C):
+
+```sh
+cd ~/spindle
+SPINDLE_PROVIDERS=local uv run --project python/spindle_runner spindle-runner-serve
+```
+
+From a second tab:
+
+```sh
+curl -s http://127.0.0.1:8802/v1/models
+curl -s http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"What is the capital of France?"}],"max_tokens":32}'
+```
+
+Without `SPINDLE_PROVIDERS=local` the server runs the deterministic fake model (`spindle-fake`), which needs no download. Only greedy decoding is supported: `temperature` above 0, `top_p` below 1, `n` above 1, `stream: true` and `tools` return 400 naming the parameter.
+
+Golden correctness check against Hugging Face `generate` (float32, CPU; writes `results/m1/`):
+
+```sh
+cd ~/spindle
+uv run --project python/spindle_runner python bench/golden.py
+```
+
 Prometheus and Grafana (add `--env-file .env` after `docker compose` if you copied `.env.example` to `.env` to change ports):
 
 ```sh
@@ -77,6 +107,14 @@ curl -s http://127.0.0.1:9092/-/ready
 docker compose -f infra/docker-compose.yml down
 ```
 
+## Models
+
+| Model | Revision (pinned) | License | Download |
+| --- | --- | --- | --- |
+| [Qwen/Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | `7ae557604adf67be50417f59c2c2f167def9a775` | apache-2.0 (ungated; checked through the Hugging Face API at M1) | 999,586,347 bytes (953 MiB) |
+
+The weights are fetched once, at exactly the pinned revision and without any Hugging Face token, into the Hugging Face cache (`~/.cache/huggingface/hub` by default), outside the repository. The download size is the measured total of the fetched files (config, generation config, tokenizer files and the 988,097,824-byte `model.safetensors`). The checkpoint stores bfloat16 weights; the reference engine converts them to float32 on load.
+
 ## Ports
 
 All ports bind to 127.0.0.1 and can be overridden from `.env` (see [.env.example](.env.example)). The compose project is named `spindle`.
@@ -84,13 +122,13 @@ All ports bind to 127.0.0.1 and can be overridden from `.env` (see [.env.example
 | Service | Port | Variable |
 | --- | --- | --- |
 | Gateway | 8801 | `SPINDLE_GATEWAY_PORT` |
-| Model-runner worker (reserved, unused) | 8802 | `SPINDLE_WORKER_PORT` |
+| Model runner, OpenAI-style API (M1) | 8802 | `SPINDLE_RUNNER_PORT` |
 | Prometheus | 9092 | `PROMETHEUS_PORT` |
 | Grafana | 3400 | `GRAFANA_PORT` |
 
 ## Results
 
-See [BENCHMARKS.md](BENCHMARKS.md): no numbers yet. Every number will be backed by committed raw JSON in [results/](results/README.md) plus the exact command.
+Correctness (M1): Spindle's greedy output matched Hugging Face `generate` token for token on 20 of 20 frozen prompts (861 tokens compared; float32, Mac CPU), from [results/m1/golden-mac-cpu.json](results/m1/golden-mac-cpu.json). Throughput and latency: no numbers yet. See [BENCHMARKS.md](BENCHMARKS.md); every number is backed by committed raw JSON in [results/](results/README.md) plus the exact command.
 
 ## How it is built
 
