@@ -56,20 +56,20 @@ Local ports (this Mac runs other projects; never bind default ports): gateway 88
 ## 4. Current state
 (Updated by every PR.)
 
-M0 (foundation) is on branch m0-foundation, in PR #1 awaiting the author's review.
+M0 (foundation) is merged. M1 (Python reference engine) is on branch m1-python-reference, in PR #2 awaiting the author's review.
 
-What M0 added:
-- Cargo workspace (resolver 2, edition 2021, `unsafe_code = "forbid"`), toolchain pinned to Rust 1.100.1 with rustfmt and clippy; Cargo.lock committed.
-- crates/spindle-core: only `version()` plus a unit test. No scheduler, KV allocator or radix cache yet.
-- crates/spindle-server: config parsing (SPINDLE_BIND_ADDR, SPINDLE_GATEWAY_PORT, SPINDLE_PROVIDERS, SPINDLE_LOG) through an injected lookup, failing fast with the variable name and never echoing values of KEY/TOKEN/SECRET/PASSWORD-named variables; GET /healthz; GET /metrics (`spindle_build_info`, `spindle_http_requests_total{route,status}`, `prometheus` crate with a per-app registry); OpenAI-shaped 404 JSON for any other path; tracing logs; graceful shutdown on SIGINT and SIGTERM; in-process router tests.
-- python/spindle_runner: uv project (Python 3.12, src layout, uv.lock, pytest and ruff only), `config.load_config` for SPINDLE_PROVIDERS, a `ModelProvider` Protocol and a deterministic `FakeModelProvider`, with tests.
-- infra/docker-compose.yml (project `spindle`): Prometheus v3.16.0 on 127.0.0.1:9092 scraping host.docker.internal:8801, Grafana 13.3.2 on 127.0.0.1:3400 with no dashboards; .env.example with every port.
-- CI (.github/workflows/ci.yml): rust, python and repo-hygiene jobs; every action pinned to a verified full commit SHA and checked by scripts/check-pinned-actions.sh.
-- results/README.md (result JSON schema), BENCHMARKS.md (placeholders only), ADR 0001 (stack, ports, layout, exporter choice, OPEN Rust to Python boundary), ADR 0002 (measurement definitions), docs/design/README.md, bench/README.md, full README with the architecture diagram.
+What M1 added (python/spindle_runner unless noted):
+- Dependencies: torch, transformers (tokenizer and test reference only), safetensors, huggingface-hub, fastapi, uvicorn; httpx for tests. On Linux, torch resolves from the official PyTorch CPU wheel index, so CI never downloads CUDA wheels.
+- Config: SPINDLE_PROVIDERS accepts fake (default) or local; new SPINDLE_MODEL_ID, SPINDLE_MODEL_REVISION (pinned 40-hex sha), SPINDLE_DEVICE (cpu, mps), SPINDLE_DTYPE (float32, bfloat16, float16), SPINDLE_MAX_NEW_TOKENS, SPINDLE_RUNNER_BIND_ADDR, SPINDLE_RUNNER_PORT. The Rust gateway also accepts local (same behaviour). .env.example documents every variable.
+- model/: our own Qwen2-architecture forward pass in plain PyTorch (RMSNorm, RoPE, grouped-query attention with q/k/v biases, SwiGLU, tied or untied head), a strict safetensors loader with an explicit name mapping, and rejection of unsupported config options.
+- kv_cache.py: contiguous per-request KV cache (preallocated per layer, explicit length). engine.py: greedy prefill plus decode, stopping on the checkpoint's eos ids or the token cap. ModelProvider now returns a GenerationResult (ids plus finish reason stop or length).
+- tokenizer.py: real adapter (checkpoint tokenizer and chat template) and a byte-level fake. server.py: OpenAI-style POST /v1/chat/completions (non-streaming, greedy only, one request at a time behind a lock), GET /v1/models, GET /healthz on 127.0.0.1:8802 (entry point spindle-runner-serve).
+- Tests: tiny random-weight Qwen2 parity with transformers (tied and untied; logits within atol 1e-4, rtol 1e-4; greedy ids exact), KV cache vs full recompute, loader failures, engine finish reasons, server contract, config. Real-model tests are marked real_model and never run in CI.
+- bench/golden.py and bench/prompts/golden_v1.jsonl (20 frozen prompts); ADR 0003.
 
-Still stubs or absent: the gateway serves only /healthz and /metrics (no OpenAI endpoints, no SSE); no model, tokenizer, scheduler, KV allocator, kernels, sampler, load generator or Grafana dashboards. Port 8802 is reserved but unused.
+Correctness result: greedy output matched Hugging Face generate on 20 of 20 prompts (861 tokens compared), Qwen/Qwen2.5-0.5B-Instruct at revision 7ae557604adf67be50417f59c2c2f167def9a775, float32, Mac CPU (Apple M2). Source: results/m1/golden-mac-cpu.json, produced by `uv run --project python/spindle_runner python bench/golden.py`.
 
-Nothing measured yet.
+Still missing: batching, block or paged KV allocation and the scheduler (M2); SSE streaming, Python-side Prometheus metrics, the load generator and any throughput or latency numbers (M3); sampling beyond greedy; tool calling. The Rust gateway is still the M0 stub and does not forward to the runner. SPINDLE_WORKER_PORT stays reserved for the M4 boundary decision.
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.

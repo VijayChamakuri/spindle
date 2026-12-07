@@ -1,14 +1,103 @@
-"""Runner configuration, parsed once and failing fast on invalid values."""
+"""Runner configuration, parsed once at startup and failing fast on invalid values.
+
+Every reader takes an injectable mapping (defaulting to ``os.environ``), so tests never
+touch the real process environment. Errors name the variable and the accepted format; the
+rejected value is echoed only when the variable name does not look secret.
+"""
 
 from __future__ import annotations
 
+import ipaddress
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 PROVIDERS_VAR = "SPINDLE_PROVIDERS"
-SUPPORTED_PROVIDERS = frozenset({"fake"})
+MODEL_ID_VAR = "SPINDLE_MODEL_ID"
+MODEL_REVISION_VAR = "SPINDLE_MODEL_REVISION"
+DEVICE_VAR = "SPINDLE_DEVICE"
+DTYPE_VAR = "SPINDLE_DTYPE"
+MAX_NEW_TOKENS_VAR = "SPINDLE_MAX_NEW_TOKENS"
+RUNNER_BIND_ADDR_VAR = "SPINDLE_RUNNER_BIND_ADDR"
+RUNNER_PORT_VAR = "SPINDLE_RUNNER_PORT"
+
+SUPPORTED_PROVIDERS = frozenset({"fake", "local"})
+SUPPORTED_DEVICES = frozenset({"cpu", "mps"})
+SUPPORTED_DTYPES = frozenset({"float32", "bfloat16", "float16"})
+
 DEFAULT_PROVIDERS = "fake"
+DEFAULT_MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
+# Pinned commit of Qwen/Qwen2.5-0.5B-Instruct, verified ungated and apache-2.0 at M1.
+DEFAULT_MODEL_REVISION = "7ae557604adf67be50417f59c2c2f167def9a775"
+DEFAULT_DEVICE = "cpu"
+DEFAULT_DTYPE = "float32"
+DEFAULT_MAX_NEW_TOKENS = 256
+DEFAULT_RUNNER_BIND_ADDR = "127.0.0.1"
+DEFAULT_RUNNER_PORT = 8802
+
+MAX_NEW_TOKENS_LIMIT = 32768
+
+_SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+_REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def is_secret_name(name: str) -> bool:
+    """True when a variable name suggests it holds a credential."""
+    upper = name.upper()
+    return any(marker in upper for marker in _SECRET_MARKERS)
+
+
+class ConfigError(ValueError):
+    """A configuration variable held a value that could not be parsed."""
+
+    def __init__(self, var: str, expected: str, raw: str) -> None:
+        self.var = var
+        self.expected = expected
+        shown = "(value redacted)" if is_secret_name(var) else f"got {raw!r}"
+        super().__init__(f"invalid {var}: expected {expected}, {shown}")
+
+
+def parse_var[T](
+    env: Mapping[str, str],
+    var: str,
+    expected: str,
+    parse: Callable[[str], T | None],
+    default: T,
+) -> T:
+    """Read ``var`` from ``env`` and parse it; unset or blank gives ``default``.
+
+    ``parse`` returns ``None`` (or raises ``ValueError``) for an invalid value, which
+    becomes a :class:`ConfigError` naming ``var``.
+    """
+    raw = env.get(var)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = parse(raw.strip())
+    except ValueError:
+        value = None
+    if value is None:
+        raise ConfigError(var, expected, raw)
+    return value
+
+
+def _one_of(choices: frozenset[str]) -> Callable[[str], str | None]:
+    return lambda s: s if s in choices else None
+
+
+def _int_in(lo: int, hi: int) -> Callable[[str], int | None]:
+    def parse(s: str) -> int | None:
+        n = int(s)
+        return n if lo <= n <= hi else None
+
+    return parse
+
+
+def _ip(s: str) -> str | None:
+    ipaddress.ip_address(s)
+    return s
 
 
 @dataclass(frozen=True)
@@ -16,23 +105,81 @@ class RunnerConfig:
     """Parsed runner configuration."""
 
     providers: str = DEFAULT_PROVIDERS
+    model_id: str = DEFAULT_MODEL_ID
+    model_revision: str = DEFAULT_MODEL_REVISION
+    device: str = DEFAULT_DEVICE
+    dtype: str = DEFAULT_DTYPE
+    max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS
+    bind_addr: str = DEFAULT_RUNNER_BIND_ADDR
+    port: int = DEFAULT_RUNNER_PORT
+
+
+def _choices(values: frozenset[str]) -> str:
+    return "one of [" + ", ".join(sorted(values)) + "]"
 
 
 def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
     """Parse configuration from ``env`` (defaults to ``os.environ``).
 
-    Tests pass a plain dict so the real process environment is never touched.
-
     Raises:
-        ValueError: if a variable holds an unsupported value; the message names
-            the variable and the accepted values.
+        ConfigError: (a ``ValueError``) naming the first invalid variable.
     """
-    source = os.environ if env is None else env
-    raw = source.get(PROVIDERS_VAR, "").strip()
-    providers = raw or DEFAULT_PROVIDERS
-    if providers not in SUPPORTED_PROVIDERS:
-        accepted = ", ".join(sorted(SUPPORTED_PROVIDERS))
-        raise ValueError(
-            f"invalid {PROVIDERS_VAR}: expected one of [{accepted}], got {providers!r}"
-        )
-    return RunnerConfig(providers=providers)
+    source: Mapping[str, str] = os.environ if env is None else env
+    return RunnerConfig(
+        providers=parse_var(
+            source,
+            PROVIDERS_VAR,
+            _choices(SUPPORTED_PROVIDERS),
+            _one_of(SUPPORTED_PROVIDERS),
+            DEFAULT_PROVIDERS,
+        ),
+        model_id=parse_var(
+            source,
+            MODEL_ID_VAR,
+            "a Hugging Face model id such as Qwen/Qwen2.5-0.5B-Instruct",
+            lambda s: s if _MODEL_ID_RE.match(s) else None,
+            DEFAULT_MODEL_ID,
+        ),
+        model_revision=parse_var(
+            source,
+            MODEL_REVISION_VAR,
+            "a full 40-character lowercase hex commit sha",
+            lambda s: s if _REVISION_RE.match(s) else None,
+            DEFAULT_MODEL_REVISION,
+        ),
+        device=parse_var(
+            source,
+            DEVICE_VAR,
+            _choices(SUPPORTED_DEVICES),
+            _one_of(SUPPORTED_DEVICES),
+            DEFAULT_DEVICE,
+        ),
+        dtype=parse_var(
+            source,
+            DTYPE_VAR,
+            _choices(SUPPORTED_DTYPES),
+            _one_of(SUPPORTED_DTYPES),
+            DEFAULT_DTYPE,
+        ),
+        max_new_tokens=parse_var(
+            source,
+            MAX_NEW_TOKENS_VAR,
+            f"an integer between 1 and {MAX_NEW_TOKENS_LIMIT}",
+            _int_in(1, MAX_NEW_TOKENS_LIMIT),
+            DEFAULT_MAX_NEW_TOKENS,
+        ),
+        bind_addr=parse_var(
+            source,
+            RUNNER_BIND_ADDR_VAR,
+            "an IPv4 or IPv6 address such as 127.0.0.1",
+            _ip,
+            DEFAULT_RUNNER_BIND_ADDR,
+        ),
+        port=parse_var(
+            source,
+            RUNNER_PORT_VAR,
+            "an integer port between 1 and 65535",
+            _int_in(1, 65535),
+            DEFAULT_RUNNER_PORT,
+        ),
+    )
