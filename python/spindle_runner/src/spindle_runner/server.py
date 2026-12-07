@@ -1,6 +1,6 @@
 """OpenAI-style HTTP server for the Python reference engine.
 
-Endpoints: ``POST /v1/chat/completions`` (non-streaming, greedy only), ``GET /v1/models``
+Endpoints: ``POST /v1/chat/completions`` (streaming or JSON, greedy only), ``GET /v1/models``
 and ``GET /healthz``.
 
 Requests are submitted to the continuous-batching engine (``BatchedEngine``): its loop
@@ -17,19 +17,24 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import anyio
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Receive, Scope, Send
 
 from spindle_runner import __version__
 from spindle_runner.config import RunnerConfig, load_config
+from spindle_runner.providers import GenerationResult
 from spindle_runner.runtime import ServedModel, build_served_model
 from spindle_runner.scheduler import QueueFullError, RequestTooLargeError
+from spindle_runner.streaming import ChatEvents, CompletionText, event, first_stop, token_usage
 from spindle_runner.tokenizer import ChatMessage
 
 log = logging.getLogger("spindle_runner.server")
@@ -80,6 +85,8 @@ class ChatRequest:
     messages: list[ChatMessage]
     max_tokens: int | None
     stop: list[str]
+    stream: bool
+    include_usage: bool
 
 
 def _is_number(v: Any) -> bool:
@@ -132,8 +139,17 @@ def parse_chat_request(body: Any) -> ChatRequest:
         raise _bad("n", "only one choice is supported: 'n' must be 1 or omitted")
 
     stream = body.get("stream")
-    if stream is not None and stream is not False:
-        raise _bad("stream", "streaming is not supported yet: 'stream' must be false or omitted")
+    if stream is not None and not isinstance(stream, bool):
+        raise _bad("stream", "'stream' must be a boolean")
+    stream_options = body.get("stream_options")
+    include_usage = False
+    if stream and stream_options is not None:
+        if not isinstance(stream_options, dict):
+            raise _bad("stream_options", "'stream_options' must be an object")
+        include_usage = stream_options.get("include_usage", False)
+        if not isinstance(include_usage, bool):
+            name = "stream_options.include_usage"
+            raise _bad(name, f"'{name}' must be a boolean")
 
     if body.get("tools"):
         raise _bad("tools", "tool calling is not supported yet: omit 'tools'")
@@ -161,12 +177,81 @@ def parse_chat_request(body: Any) -> ChatRequest:
     if len(stop) > MAX_STOP_SEQUENCES or any(s == "" for s in stop):
         raise _bad("stop", f"'stop' allows up to {MAX_STOP_SEQUENCES} non-empty strings")
 
-    return ChatRequest(model=model, messages=parsed, max_tokens=max_tokens, stop=stop)
+    return ChatRequest(model, parsed, max_tokens, stop, stream is True, include_usage)
 
 
-def _first_stop(text: str, stop: Sequence[str]) -> int | None:
-    hits = [i for i in (text.find(s) for s in stop) if i >= 0]
-    return min(hits) if hits else None
+class DisconnectStreamingResponse(StreamingResponse):
+    """Cancel the producer on disconnect, even when the next chunk is still pending."""
+
+    def __init__(self, chunks: AsyncIterator[bytes], on_close: Callable[[], None]) -> None:
+        super().__init__(
+            chunks, media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+        )
+        self._on_close = on_close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            async with anyio.create_task_group() as group:
+
+                async def write() -> None:
+                    try:
+                        await self.stream_response(send)
+                    except OSError:
+                        pass
+                    finally:
+                        group.cancel_scope.cancel()
+
+                group.start_soon(write)
+                await self.listen_for_disconnect(receive)
+                group.cancel_scope.cancel()
+        finally:
+            self._on_close()
+
+
+def _stream(
+    served: ServedModel,
+    req: ChatRequest,
+    text: CompletionText,
+    prompt_ids: list[int],
+    max_new: int,
+    request_id: str,
+) -> tuple[Future[None], Future[GenerationResult], StreamingResponse]:
+    loop = asyncio.get_running_loop()
+    frames: asyncio.Queue[str | None] = asyncio.Queue()
+    accepted: Future[None] = Future()
+
+    def notify(frame: str | None) -> None:
+        try:
+            loop.call_soon_threadsafe(frames.put_nowait, frame)
+        except RuntimeError:
+            # The consumer's event loop already closed.
+            pass
+
+    def on_token(token: int, terminal: bool) -> bool:
+        delta, stop = text.push(token, terminal)
+        notify(delta)
+        return stop
+
+    _, result = served.engine.submit_with_id(
+        prompt_ids, max_new, on_token=on_token, accepted=accepted
+    )
+    result.add_done_callback(lambda _: notify(None))
+    writer = ChatEvents(request_id, int(time.time()), served.name, req.include_usage)
+
+    async def frames_for_client() -> AsyncIterator[bytes]:
+        yield writer.chunk({"role": "assistant"})
+        while (delta := await frames.get()) is not None:
+            yield writer.chunk({"content": delta})
+        try:
+            generation = result.result()
+        except Exception:  # noqa: BLE001 - stream headers have already been sent
+            yield event({"error": {"message": "generation failed", "type": "server_error"}})
+            return
+        usage = token_usage(len(prompt_ids), len(generation.token_ids))
+        for frame in writer.finish(generation.finish_reason, usage):
+            yield frame
+
+    return accepted, result, DisconnectStreamingResponse(frames_for_client(), result.cancel)
 
 
 def create_app(served: ServedModel) -> FastAPI:
@@ -204,7 +289,7 @@ def create_app(served: ServedModel) -> FastAPI:
         }
 
     @app.post("/v1/chat/completions")
-    async def chat_completions(request: Request) -> JSONResponse:
+    async def chat_completions(request: Request) -> Response:
         try:
             body = await request.json()
         except ValueError as err:
@@ -227,13 +312,35 @@ def create_app(served: ServedModel) -> FastAPI:
                 f"the context length of {served.max_context}",
             )
 
+        decoder = served.tokenizer.incremental_decoder() if req.stream or req.stop else None
+
         def should_stop(ids: Sequence[int]) -> bool:
-            return _first_stop(served.tokenizer.decode(ids), req.stop) is not None
+            return first_stop(served.tokenizer.decode(ids), req.stop) is not None
 
         request_id = f"chatcmpl-{uuid.uuid4().hex}"
         started = time.perf_counter()
         try:
-            future = served.engine.submit(prompt_ids, max_new, should_stop if req.stop else None)
+            if req.stream:
+                if decoder is None:
+                    raise _bad("stream", "streaming requires a byte-level tokenizer")
+                accepted, future, response = _stream(
+                    served, req, CompletionText(decoder, req.stop), prompt_ids, max_new, request_id
+                )
+                try:
+                    await asyncio.wrap_future(accepted)
+                except asyncio.CancelledError:
+                    future.cancel()
+                    raise
+                return response
+
+            completion = CompletionText(decoder, req.stop) if decoder is not None else None
+            fallback_stop = should_stop if req.stop and decoder is None else None
+            _, future = served.engine.submit_with_id(
+                prompt_ids,
+                max_new,
+                fallback_stop,
+                on_token=completion.should_stop if completion is not None else None,
+            )
             result = await asyncio.wrap_future(future)
         except QueueFullError as err:
             raise APIError(429, str(err), type_="rate_limit_error", code="queue_full") from err
@@ -242,15 +349,11 @@ def create_app(served: ServedModel) -> FastAPI:
         duration_s = time.perf_counter() - started
 
         text = served.tokenizer.decode(result.token_ids)
-        cut = _first_stop(text, req.stop) if req.stop else None
+        cut = first_stop(text, req.stop)
         if cut is not None:
             text = text[:cut]
 
-        usage = {
-            "prompt_tokens": len(prompt_ids),
-            "completion_tokens": len(result.token_ids),
-            "total_tokens": len(prompt_ids) + len(result.token_ids),
-        }
+        usage = token_usage(len(prompt_ids), len(result.token_ids))
         log.info(
             "chat_completion id=%s prompt_tokens=%d completion_tokens=%d finish=%s "
             "duration_ms=%.1f",
