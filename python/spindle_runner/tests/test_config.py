@@ -90,3 +90,47 @@ def test_secret_set_alongside_bad_config_is_not_printed() -> None:
 def test_secret_name_detection() -> None:
     assert all(is_secret_name(n) for n in ["HF_TOKEN", "OPENAI_API_KEY", "db_password", "X_SECRET"])
     assert not any(is_secret_name(n) for n in ["SPINDLE_DEVICE", "SPINDLE_RUNNER_PORT"])
+
+
+def test_batching_defaults() -> None:
+    cfg = load_config({})
+    assert (cfg.kv_block_size, cfg.kv_num_blocks) == (16, 1024)
+    assert (cfg.max_batch_size, cfg.max_queue) == (8, 64)
+
+
+def test_batching_overrides() -> None:
+    cfg = load_config(
+        {
+            "SPINDLE_KV_BLOCK_SIZE": "1",
+            "SPINDLE_KV_NUM_BLOCKS": "4096",
+            "SPINDLE_MAX_BATCH_SIZE": "16",
+            "SPINDLE_MAX_QUEUE": "1",
+        }
+    )
+    assert (cfg.kv_block_size, cfg.kv_num_blocks, cfg.max_batch_size, cfg.max_queue) == (
+        1,
+        4096,
+        16,
+        1,
+    )
+    assert load_config({"SPINDLE_KV_BLOCK_SIZE": "256"}).kv_block_size == 256
+
+
+@pytest.mark.parametrize(
+    ("var", "value", "hint"),
+    [
+        ("SPINDLE_KV_BLOCK_SIZE", "12", "power of 2"),
+        ("SPINDLE_KV_BLOCK_SIZE", "0", "power of 2"),
+        ("SPINDLE_KV_BLOCK_SIZE", "512", "power of 2"),
+        ("SPINDLE_KV_NUM_BLOCKS", "0", "between 1 and"),
+        ("SPINDLE_KV_NUM_BLOCKS", "many", "between 1 and"),
+        ("SPINDLE_MAX_BATCH_SIZE", "0", "between 1 and"),
+        ("SPINDLE_MAX_BATCH_SIZE", "-3", "between 1 and"),
+        ("SPINDLE_MAX_QUEUE", "0", "between 1 and"),
+    ],
+)
+def test_batching_range_errors(var: str, value: str, hint: str) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        load_config({var: value})
+    assert excinfo.value.var == var
+    assert var in str(excinfo.value) and hint in str(excinfo.value)

@@ -56,20 +56,24 @@ Local ports (this Mac runs other projects; never bind default ports): gateway 88
 ## 4. Current state
 (Updated by every PR.)
 
-M0 (foundation) is merged. M1 (Python reference engine) is on branch m1-python-reference, in PR #2 awaiting the author's review.
+M0 (foundation) and M1 (Python reference engine) are merged (PR #1, PR #2). M2 (continuous batching scheduler and block-based KV allocator, Python prototype) is on branch m2-batching-kv, in PR #3 awaiting the author's review.
 
-What M1 added (python/spindle_runner unless noted):
-- Dependencies: torch, transformers (tokenizer and test reference only), safetensors, huggingface-hub, fastapi, uvicorn; httpx for tests. On Linux, torch resolves from the official PyTorch CPU wheel index, so CI never downloads CUDA wheels.
-- Config: SPINDLE_PROVIDERS accepts fake (default) or local; new SPINDLE_MODEL_ID, SPINDLE_MODEL_REVISION (pinned 40-hex sha), SPINDLE_DEVICE (cpu, mps), SPINDLE_DTYPE (float32, bfloat16, float16), SPINDLE_MAX_NEW_TOKENS, SPINDLE_RUNNER_BIND_ADDR, SPINDLE_RUNNER_PORT. The Rust gateway also accepts local (same behaviour). .env.example documents every variable.
-- model/: our own Qwen2-architecture forward pass in plain PyTorch (RMSNorm, RoPE, grouped-query attention with q/k/v biases, SwiGLU, tied or untied head), a strict safetensors loader with an explicit name mapping, and rejection of unsupported config options.
-- kv_cache.py: contiguous per-request KV cache (preallocated per layer, explicit length). engine.py: greedy prefill plus decode, stopping on the checkpoint's eos ids or the token cap. ModelProvider now returns a GenerationResult (ids plus finish reason stop or length).
-- tokenizer.py: real adapter (checkpoint tokenizer and chat template) and a byte-level fake. server.py: OpenAI-style POST /v1/chat/completions (non-streaming, greedy only, one request at a time behind a lock), GET /v1/models, GET /healthz on 127.0.0.1:8802 (entry point spindle-runner-serve).
-- Tests: tiny random-weight Qwen2 parity with transformers (tied and untied; logits within atol 1e-4, rtol 1e-4; greedy ids exact), KV cache vs full recompute, loader failures, engine finish reasons, server contract, config. Real-model tests are marked real_model and never run in CI.
-- bench/golden.py and bench/prompts/golden_v1.jsonl (20 frozen prompts); ADR 0003.
+Already in place from M0 and M1: Cargo workspace and the Rust gateway stub (/healthz, /metrics; it accepts SPINDLE_PROVIDERS fake or local but does not forward to the runner); compose (Prometheus, Grafana); CI with SHA-pinned actions; our own Qwen2 forward pass and strict safetensors loader; the contiguous single-request KVCache and GreedyEngine (kept as the reference); the tokenizer adapter; the OpenAI-style runner server on 127.0.0.1:8802; bench/golden.py with 20 frozen prompts; ADRs 0001 to 0003.
 
-Correctness result: greedy output matched Hugging Face generate on 20 of 20 prompts (861 tokens compared), Qwen/Qwen2.5-0.5B-Instruct at revision 7ae557604adf67be50417f59c2c2f167def9a775, float32, Mac CPU (Apple M2). Source: results/m1/golden-mac-cpu.json, produced by `uv run --project python/spindle_runner python bench/golden.py`.
+What M2 added (python/spindle_runner unless noted):
+- Test fixture: tiny checkpoints now randomize every parameter (norm weights 1 + N(0, 0.2), biases N(0, 0.2)), so loader mapping swaps are caught; verified by mutation (attn/mlp norm swap and k/v bias swap both fail the parity tests).
+- kv_blocks.py: BlockAllocator (free list, per-request block tables, lazy block take, typed errors for double free, unknown request, duplicate id and exhaustion; stats with ADR 0002 kv_waste and a contiguous baseline), PagedKVPool (per-layer K and V, (num_blocks, kv_heads, block_size, head_dim)) and PagedBatchView (gather-and-pad attention over block tables, plain PyTorch).
+- attention.py: one AttentionCache interface (attend, advance) implemented by M1's KVCache (unchanged numerics) and the paged view; the model's forward takes either.
+- scheduler.py: bounded FIFO queue, max batch, worst-case block reservation with lazy physical allocation (no preemption needed), per-request prefill then one batched decode per step, eos/length/stop checks, same-step frees, cancel for waiting and running requests.
+- batched_engine.py: BatchedEngine (one loop thread, futures per request, thread-safe inbox), PagedModelRunner, FakeStepRunner. server.py submits to it; a full queue returns 429 (rate_limit_error, code queue_full).
+- Config: SPINDLE_KV_BLOCK_SIZE (16), SPINDLE_KV_NUM_BLOCKS (1024), SPINDLE_MAX_BATCH_SIZE (8), SPINDLE_MAX_QUEUE (64).
+- bench/golden.py --batched; bench/throughput_m2.py with the frozen trace bench/prompts/throughput_v1.jsonl (32 prompts); bench/_common.py; ADR 0004.
 
-Still missing: batching, block or paged KV allocation and the scheduler (M2); SSE streaming, Python-side Prometheus metrics, the load generator and any throughput or latency numbers (M3); sampling beyond greedy; tool calling. The Rust gateway is still the M0 stub and does not forward to the runner. SPINDLE_WORKER_PORT stays reserved for the M4 boundary decision.
+Measured results (Mac CPU, Apple M2, 8 GB, float32, Qwen/Qwen2.5-0.5B-Instruct at 7ae557604adf67be50417f59c2c2f167def9a775):
+- Correctness: 20 of 20 golden prompts match Hugging Face generate one at a time (results/m1/golden-mac-cpu.json) and batched with max batch 8 (results/m2/golden-batched-mac-cpu.json), 861 tokens compared each.
+- Throughput, medians of 3 runs, vs serial HF generate at 22.97 tokens/s (results/m2/throughput-mac-cpu-hf-generate.json): Spindle 20.28 tokens/s at concurrency 1 (0.88x, a loss), 30.19 at 4 (1.31x), 44.05 at 8 (1.92x; one of three runs was slow, min 0.92x), 49.72 at 16 (2.16x) (results/m2/throughput-mac-cpu-spindle.json). Mean KV waste 8.2% to 8.9% for the block pool vs 26.1% to 29.5% for M1's contiguous reservation on the same requests.
+
+Still missing: chunked prefill, prefix caching, preemption and swap, and cancel on client disconnect (M6); SSE streaming, Python-side Prometheus metrics, the HTTP load generator and latency numbers (M3); the Rust port of allocator and scheduler with proptest and loom, and the Rust to Python boundary decision (M4); a paged-attention kernel (M5; M2 gathers and pads in plain PyTorch); sampling beyond greedy; tool calling. The Rust gateway is still the M0 stub. SPINDLE_WORKER_PORT stays reserved for the M4 boundary decision.
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.

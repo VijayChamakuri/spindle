@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import torch
 
+from spindle_runner.attention import attend_with_past
+
 
 class KVCacheOverflowError(RuntimeError):
     """A write would go past the cache's preallocated capacity."""
@@ -54,6 +56,12 @@ class KVCache:
         self.keys[layer][:, self.length : end] = k
         self.values[layer][:, self.length : end] = v
         return self.keys[layer][:, :end], self.values[layer][:, :end]
+
+    def attend(self, layer: int, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+        """Append the new k and v for ``layer`` and attend over every cached position."""
+        past = self.length
+        keys, values = self.write(layer, k, v)
+        return attend_with_past(q, keys, values, past)
 
     def advance(self, n: int) -> None:
         """Mark ``n`` more positions as filled, after all layers have written them."""

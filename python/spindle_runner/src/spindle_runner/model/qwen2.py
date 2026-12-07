@@ -14,6 +14,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from spindle_runner.attention import AttentionCache, attend_with_past
 from spindle_runner.kv_cache import KVCache
 from spindle_runner.model.config import Qwen2Config
 
@@ -77,7 +78,7 @@ class Attention(nn.Module):
         cos: torch.Tensor,
         sin: torch.Tensor,
         layer: int,
-        cache: KVCache | None,
+        cache: AttentionCache | None,
     ) -> torch.Tensor:
         seq = x.shape[0]
         q = self.wq(x).view(seq, self.n_heads, self.head_dim).transpose(0, 1)
@@ -86,27 +87,10 @@ class Attention(nn.Module):
         q = apply_rotary(q, cos, sin)
         k = apply_rotary(k, cos, sin)
 
-        past = 0
-        if cache is not None:
-            past = cache.length
-            k, v = cache.write(layer, k, v)
-
-        groups = self.n_heads // self.n_kv_heads
-        if groups > 1:
-            k = k.repeat_interleave(groups, dim=0)
-            v = v.repeat_interleave(groups, dim=0)
-
-        if seq == 1:
-            # A single new query attends to every cached position.
-            out = F.scaled_dot_product_attention(q, k, v)
-        elif past == 0:
-            out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        if cache is None:
+            out = attend_with_past(q, k, v, past=0)
         else:
-            # Several new queries on top of a cached prefix: query i sees keys <= past + i.
-            total = k.shape[1]
-            q_pos = torch.arange(past, past + seq, device=x.device)[:, None]
-            k_pos = torch.arange(total, device=x.device)[None, :]
-            out = F.scaled_dot_product_attention(q, k, v, attn_mask=k_pos <= q_pos)
+            out = cache.attend(layer, q, k, v)
 
         out = out.transpose(0, 1).reshape(seq, self.n_heads * self.head_dim)
         return self.wo(out)
@@ -137,7 +121,7 @@ class Block(nn.Module):
         cos: torch.Tensor,
         sin: torch.Tensor,
         layer: int,
-        cache: KVCache | None,
+        cache: AttentionCache | None,
     ) -> torch.Tensor:
         x = x + self.attn(self.attn_norm(x), cos, sin, layer, cache)
         return x + self.mlp(self.mlp_norm(x))
@@ -173,8 +157,9 @@ class Qwen2Model(nn.Module):
         self,
         input_ids: torch.Tensor,
         positions: torch.Tensor,
-        cache: KVCache | None = None,
+        cache: AttentionCache | None = None,
         last_only: bool = False,
+        select: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Run ``input_ids`` (shape ``(seq,)``) at ``positions`` through the model.
 
@@ -182,7 +167,11 @@ class Qwen2Model(nn.Module):
         prefix too; the cache is advanced by ``seq`` afterwards. Without a cache, the call
         must cover the whole sequence from position 0.
 
-        Returns logits of shape ``(seq, vocab)``, or ``(1, vocab)`` when ``last_only``.
+        ``input_ids`` may also be several requests' tokens concatenated, with a batched
+        cache such as ``PagedBatchView`` that knows where each request starts.
+
+        Returns logits of shape ``(seq, vocab)``, ``(1, vocab)`` when ``last_only``, or one
+        row per index in ``select``.
         """
         if input_ids.dim() != 1 or positions.shape != input_ids.shape:
             raise ValueError("input_ids and positions must be 1-D tensors of the same length")
@@ -194,6 +183,8 @@ class Qwen2Model(nn.Module):
             cache.advance(input_ids.shape[0])
         if last_only:
             x = x[-1:]
+        elif select is not None:
+            x = x[select]
         x = self.final_norm(x)
         weight = self.embed.weight if self.head is None else self.head.weight
         return F.linear(x, weight)
