@@ -70,9 +70,17 @@ history of recent frees. Streaming and stop matching use incremental UTF-8
 decoding for the fake and Qwen byte-level tokenizers.
 
 The golden checks and M2 in-process throughput results live in results/m1/
-and results/m2/. The M3 sweep uses the same frozen throughput trace over
-localhost SSE. BENCHMARKS.md is generated from the JSON and links each row to
-the command and raw samples.
+and results/m2/. On the M3 localhost SSE sweep (Apple M2 CPU, float32),
+Spindle's throughput ratios against serial HF at matching concurrency were
+0.94x at 1, 1.34x at 4, 2.05x at 8, 3.39x at 16. Spindle loses at concurrency 1.
+At concurrency 16, Spindle's median-run p50 TTFT was
+705.83 ms and HF's was 31111.80 ms. Spindle's p99 inter-token gap
+was 1071.63 ms and HF's was 52.01 ms. Per-prompt token
+counts agreed across all measured runs. [Spindle JSON](results/m3/latency-mac-cpu-spindle.json),
+[Hugging Face JSON](results/m3/latency-mac-cpu-hf-generate.json)
+
+[BENCHMARKS.md](BENCHMARKS.md) is generated from committed JSON and links the
+measurement commands and raw samples.
 
 Still planned: the Rust allocator and scheduler, gateway forwarding and Grafana
 dashboard (M4), Triton paged attention (M5), prefix caching, chunked prefill,

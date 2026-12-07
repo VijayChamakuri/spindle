@@ -108,3 +108,10 @@ JSON and checks that the generated file matches.
 uv run --project python/spindle_runner python bench/latency_m3.py
 uv run --project python/spindle_runner python scripts/gen_benchmarks.py
 ```
+
+## Outcome
+
+Spindle lost on throughput with one client and beat serial HF at every
+higher concurrency. The stop rule did not require a profiler run. The
+generated report gives the timing distributions and links the raw samples.
+[Mac HTTP streaming results](../../BENCHMARKS.md#mac-http-streaming-mac-cpu-apple-m2-float32)
