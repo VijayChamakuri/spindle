@@ -1,6 +1,7 @@
 """Generate BENCHMARKS.md from the committed Mac benchmark result files."""
 
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -10,6 +11,21 @@ HISTORICAL = {
     "m2_spindle": "results/m2/throughput-mac-cpu-spindle.json",
     "m2_hf": "results/m2/throughput-mac-cpu-hf-generate.json",
 }
+M4_GOLDEN = "results/m4/golden-gateway-mac-cpu.json"
+M4 = {
+    "Spindle Rust": "results/m4/latency-mac-cpu-spindle-rust.json",
+    "Spindle Python": "results/m4/latency-mac-cpu-spindle-python.json",
+    "HF generate": "results/m4/latency-mac-cpu-hf-generate.json",
+}
+OVERHEAD = {
+    "Rust": "results/m4/sched-overhead-mac-cpu-rust.json",
+    "Python": "results/m4/sched-overhead-mac-cpu-python.json",
+}
+M2_M3_HARNESSES = (
+    "M2 refills a shared set of in-process futures after `FIRST_COMPLETED` and warms up before "
+    "each run, while M3 refills individual SSE clients and warms up once per concurrency, "
+    "which leaves the cause of the throughput gap unresolved."
+)
 M3 = {
     "Spindle": "results/m3/latency-mac-cpu-spindle.json",
     "HF generate": "results/m3/latency-mac-cpu-hf-generate.json",
@@ -31,16 +47,24 @@ def table(headers: tuple[str, ...], rows: list[tuple]) -> str:
     def row(values: tuple) -> str:
         return "| " + " | ".join(map(str, values)) + " |"
 
-    return "\n".join((row(headers), row(("---",) * len(headers)), *(row(r) for r in rows)))
+    return "\n".join(
+        (row(headers), row(("---",) * len(headers)), *(row(r) for r in rows))
+    )
 
 
 def commands(sources: dict[str, dict]) -> str:
     lines = [
-        f"- {link(path, Path(path).stem)} · `{result['command']}` · "
-        f"{link(result['raw_samples_path'], 'raw samples')}"
+        f"- {link(path, Path(path).stem)} · `{result['command']}`"
+        + (
+            f" · {link(result['raw_samples_path'], 'raw samples')}"
+            if result["raw_samples_path"] != path
+            else " · raw samples are in the same file"
+        )
         for path, result in sources.items()
     ]
-    return "Commands from the repository root and their output files.\n\n" + "\n".join(lines)
+    return "Commands from the repository root and their output files.\n\n" + "\n".join(
+        lines
+    )
 
 
 def metric(result: dict, key: str) -> dict:
@@ -63,10 +87,14 @@ def mac_label(result: dict) -> str:
 
 def correctness(results: dict[str, dict]) -> str:
     descriptions = {"m1": "Single request", "m2_golden": "Continuous batching"}
+    paths = {key: HISTORICAL[key] for key in descriptions}
+    if "m4_golden" in results:
+        descriptions["m4_golden"] = "Rust gateway"
+        paths["m4_golden"] = M4_GOLDEN
     rows = []
     for key, name in descriptions.items():
         result = results[key]
-        if key == "m2_golden":
+        if key in ("m2_golden", "m4_golden"):
             name += f" (max batch {result['settings']['max_batch_size']})"
         rate, matched = value(result, "match_rate"), value(result, "prompts_matched")
         rows.append(
@@ -75,7 +103,7 @@ def correctness(results: dict[str, dict]) -> str:
                 int(value(result, "prompts_total")),
                 f"{rate:.0%} ({matched:.0f} matched)",
                 int(value(result, "tokens_compared")),
-                link(HISTORICAL[key], "JSON"),
+                link(paths[key], "JSON"),
             )
         )
     reference = results["m1"]
@@ -90,7 +118,7 @@ def correctness(results: dict[str, dict]) -> str:
                 f"Each row has {reference['runs']} deterministic run."
             ),
             table(("Check", "Prompts", "Match", "Tokens compared", "Source"), rows),
-            commands({HISTORICAL[key]: results[key] for key in descriptions}),
+            commands({paths[key]: results[key] for key in descriptions}),
         )
     )
 
@@ -113,7 +141,8 @@ def throughput(results: dict[str, dict]) -> str:
                 with_spread(spindle, f"contiguous_waste_mean_c{c}", fmt=".1%"),
                 with_spread(spindle, f"contiguous_waste_max_c{c}", fmt=".1%"),
                 ", ".join(
-                    link(path, label) for path, label in zip(paths, ("Spindle", "HF"), strict=True)
+                    link(path, label)
+                    for path, label in zip(paths, ("Spindle", "HF"), strict=True)
                 ),
             )
         )
@@ -153,10 +182,15 @@ def latency(paths: dict[str, dict]) -> str:
     for c in spindle["concurrency"]:
         for name, result in (("Spindle", spindle), ("HF generate", hf)):
             ratio = f"ratio_vs_hf_c{c}"
-            outcome = " **Spindle loses**" if name == "Spindle" and value(result, ratio) < 1 else ""
+            outcome = (
+                " **Spindle loses**"
+                if name == "Spindle" and value(result, ratio) < 1
+                else ""
+            )
             latency_cells = [
                 "<br>".join(
-                    f"{p} {with_spread(result, f'{item}_{p}_c{c}')}" for p in ("p50", "p99")
+                    f"{p} {with_spread(result, f'{item}_{p}_c{c}')}"
+                    for p in ("p50", "p99")
                 )
                 for item in ("ttft", "inter_token_latency", "end_to_end")
             ]
@@ -201,7 +235,201 @@ def latency(paths: dict[str, dict]) -> str:
                 ),
                 rows,
             ),
+            M2_M3_HARNESSES,
+            swap_notes({name: paths[path] for name, path in M3.items()}),
             commands(paths),
+        )
+    )
+
+
+def used_swap(swap: str | None) -> str:
+    match = re.search(r"\bused = ([\d.]+[KMGTP])", swap or "")
+    return match[1] if match else "unavailable"
+
+
+def swap_notes(results: dict[str, dict], overhead: bool = False) -> str:
+    rows = []
+    for name, report in results.items():
+        for level in report["concurrency"]:
+            if overhead:
+                runs = [run["swap_before"] for run in report["raw"][str(level)]]
+            else:
+                runs = [
+                    run["before"]["swapusage"] if run["before"] else None
+                    for run in report["memory_snapshots"][str(level)]
+                ]
+            rows.append((name, level, " / ".join(used_swap(swap) for swap in runs)))
+    return (
+        "Swap in use before each measured run, in run order and in the units reported by macOS.\n\n"
+        + table(
+            ("Engine", "Batch size" if overhead else "Concurrency", "Swap in use"), rows
+        )
+    )
+
+
+def paired_latency(result: dict, name: str, level: int) -> str:
+    return "<br>".join(
+        f"{p} {with_spread(result, f'{name}_{p}_c{level}')}" for p in ("p50", "p99")
+    )
+
+
+def latency_m4(results: dict[str, dict]) -> str:
+    rust = results["Spindle Rust"]
+    settings = rust["settings"]
+    rows, worker_rows = [], []
+    for level in rust["concurrency"]:
+        for name, report in results.items():
+            ratio = (
+                with_spread(rust, f"ratio_vs_python_c{level}", fmt=".3f", suffix="x")
+                if name == "Spindle Rust"
+                else "—"
+            )
+            if (
+                name == "Spindle Rust"
+                and level in rust["stop_rule"]["slow_http_concurrencies"]
+            ):
+                ratio += " **Miss**"
+            rows.append(
+                (
+                    level,
+                    name,
+                    with_spread(report, f"throughput_c{level}"),
+                    ratio,
+                    paired_latency(report, "ttft", level),
+                    paired_latency(report, "inter_token_latency", level),
+                    paired_latency(report, "end_to_end", level),
+                    link(M4[name], "JSON"),
+                )
+            )
+        worker_rows.append(
+            (
+                level,
+                paired_latency(rust, "worker_step_total", level),
+                paired_latency(rust, "worker_step_compute", level),
+                with_spread(rust, f"kv_waste_mean_c{level}", fmt=".1%"),
+                with_spread(rust, f"kv_waste_max_c{level}", fmt=".1%"),
+                with_spread(rust, f"contiguous_waste_mean_c{level}", fmt=".1%"),
+                with_spread(rust, f"contiguous_waste_max_c{level}", fmt=".1%"),
+            )
+        )
+    result = rust["stop_rule"]
+    threshold = result["throughput_threshold"]
+    if result["outcome"] == "pass":
+        verdict = (
+            f"M4 passed. Rust had lower median scheduler overhead at every batch size and "
+            f"reached at least {threshold:.2f}x Python throughput at every concurrency."
+        )
+    else:
+        failures = []
+        if result["slow_microbenchmark_batches"]:
+            batches = ", ".join(map(str, result["slow_microbenchmark_batches"]))
+            failures.append(
+                f"Rust missed the lower-median overhead target at batch size {batches}."
+            )
+        else:
+            failures.append(
+                "Rust had lower median scheduler overhead at every batch size."
+            )
+        if result["slow_http_concurrencies"]:
+            levels = list(map(str, result["slow_http_concurrencies"]))
+            concurrencies = (
+                " and ".join(levels) if len(levels) < 3 else ", ".join(levels)
+            )
+            failures.append(
+                f"Rust fell below {threshold:.2f}x Python throughput at concurrency levels {concurrencies}."
+            )
+        step = result["c8_step"]
+        timing = (
+            f"At concurrency 8, measured run {step['run']} step {step['step']} spent "
+            f"{step['scheduler_ns'] / 1e6:.3f} ms in the scheduler and "
+            f"{step['worker_round_trip_ns'] / 1e6:.3f} ms on the worker call, including "
+            f"{step['worker_compute_ns'] / 1e6:.3f} ms of worker compute."
+        )
+        verdict = " ".join(["M4 missed the stop rule.", *failures, timing])
+    return "\n\n".join(
+        (
+            f"## M4 Mac HTTP streaming ({mac_label(rust)})",
+            (
+                f"The three engines replay the {link(rust['trace'], 'same frozen trace')} with "
+                f"a {settings['max_new_tokens']}-token cap and a maximum Spindle batch of "
+                f"{settings['max_batch_size']}. Each concurrency starts with {rust['warmup_requests']} "
+                f"excluded warmups, followed by {rust['runs']} measured runs. Cells show the median "
+                "(min / max). The Rust ratio uses Python's median throughput at matching concurrency. "
+                "The load generator measures TTFT from client dispatch on localhost. "
+                "The gateway's Prometheus TTFT starts at gateway receipt."
+            ),
+            verdict,
+            table(
+                (
+                    "Concurrency",
+                    "Engine",
+                    "Output tokens/s",
+                    "Rust / Python",
+                    "TTFT (ms)",
+                    "Inter-token gap (ms)",
+                    "End-to-end (ms)",
+                    "Source",
+                ),
+                rows,
+            ),
+            (
+                "Worker latency summarizes HTTP calls within each run. KV waste samples written slots "
+                "before the scheduler frees finished requests."
+            ),
+            table(
+                (
+                    "Concurrency",
+                    "Worker round trip (ms)",
+                    "Worker compute (ms)",
+                    "Paged mean waste",
+                    "Paged max waste",
+                    "Contiguous mean waste",
+                    "Contiguous max waste",
+                ),
+                worker_rows,
+            ),
+            swap_notes(results),
+            commands({M4[name]: report for name, report in results.items()}),
+        )
+    )
+
+
+def overhead_table(results: dict[str, dict]) -> str:
+    rust, python = results["Rust"], results["Python"]
+    rows = []
+    for level in rust["concurrency"]:
+        median, tail = f"step_p50_b{level}", f"step_p99_b{level}"
+        rows.append(
+            (
+                level,
+                with_spread(rust, median, fmt=".0f"),
+                with_spread(rust, tail, fmt=".0f"),
+                with_spread(python, median, fmt=".0f"),
+                with_spread(python, tail, fmt=".0f"),
+                f"{value(python, median) / value(rust, median):.2f}x",
+            )
+        )
+    return "\n\n".join(
+        (
+            f"## M4 scheduler and allocator overhead ({mac_label(rust)})",
+            (
+                f"For each batch size, {rust['runs']} repetitions measure steps with a deterministic "
+                f"fake runner and {rust['settings']['max_new_tokens']} new tokens per request. "
+                "Each cell shows the median of the run percentiles (min / max)."
+            ),
+            table(
+                (
+                    "Batch size",
+                    "Rust p50 (ns)",
+                    "Rust p99 (ns)",
+                    "Python p50 (ns)",
+                    "Python p99 (ns)",
+                    "Python / Rust p50",
+                ),
+                rows,
+            ),
+            swap_notes(results, overhead=True),
+            commands({OVERHEAD[name]: report for name, report in results.items()}),
         )
     )
 
@@ -225,6 +453,8 @@ GPU = """## Rented GPU ([named GPU])
 def main() -> None:
     results = {key: read(path) for key, path in HISTORICAL.items()}
     streaming = {path: read(path) for path in M3.values()}
+    if (ROOT / M4_GOLDEN).exists():
+        results["m4_golden"] = read(M4_GOLDEN)
     sections = [
         "# Benchmarks",
         "Generated by `scripts/gen_benchmarks.py` from the result JSON below.",
@@ -235,8 +465,14 @@ def main() -> None:
         correctness(results),
         throughput(results),
         latency(streaming),
-        GPU,
     ]
+    if all((ROOT / path).exists() for path in M4.values()):
+        sections.append(latency_m4({name: read(path) for name, path in M4.items()}))
+    if all((ROOT / path).exists() for path in OVERHEAD.values()):
+        sections.append(
+            overhead_table({name: read(path) for name, path in OVERHEAD.items()})
+        )
+    sections.append(GPU)
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 

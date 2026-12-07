@@ -12,11 +12,13 @@ Greedy token match against Hugging Face for Qwen/Qwen2.5-0.5B-Instruct at `7ae55
 | --- | --- | --- | --- | --- |
 | Single request | 20 | 100% (20 matched) | 861 | [JSON](results/m1/golden-mac-cpu.json) |
 | Continuous batching (max batch 8) | 20 | 100% (20 matched) | 861 | [JSON](results/m2/golden-batched-mac-cpu.json) |
+| Rust gateway (max batch 16) | 20 | 100% (20 matched) | 861 | [JSON](results/m4/golden-gateway-mac-cpu.json) |
 
 Commands from the repository root and their output files.
 
 - [golden-mac-cpu](results/m1/golden-mac-cpu.json) · `uv run --project python/spindle_runner python bench/golden.py` · [raw samples](results/m1/golden-mac-cpu-samples.json)
 - [golden-batched-mac-cpu](results/m2/golden-batched-mac-cpu.json) · `uv run --project python/spindle_runner python bench/golden.py --batched` · [raw samples](results/m2/golden-batched-mac-cpu-samples.json)
+- [golden-gateway-mac-cpu](results/m4/golden-gateway-mac-cpu.json) · `uv run --project python/spindle_runner python bench/golden.py --gateway` · [raw samples](results/m4/golden-gateway-mac-cpu-samples.json)
 
 ## Mac in-process baseline (Mac CPU, Apple M2, float32)
 
@@ -51,10 +53,107 @@ The load generator measures localhost SSE from request dispatch to first nonempt
 | 16 | Spindle | 76.59 (69.61 / 80.71) | 3.39x (3.08 / 3.58) | p50 705.83 (668.43 / 1055.65)<br>p99 2421.86 (2329.07 / 2599.81) | p50 130.06 (126.98 / 135.30)<br>p99 1071.63 (1057.57 / 1151.20) | p50 9920.34 (9126.83 / 10046.36)<br>p99 12469.06 (12078.71 / 14956.72) | [JSON](results/m3/latency-mac-cpu-spindle.json) |
 | 16 | HF generate | 22.57 (22.40 / 22.59) | 1.00x (0.99 / 1.00) | p50 31111.80 (31079.50 / 31174.24)<br>p99 40103.77 (40079.00 / 40795.58) | p50 42.00 (41.94 / 42.08)<br>p99 52.01 (52.01 / 54.76) | p50 33810.62 (33760.43 / 34263.98)<br>p99 42773.62 (42747.51 / 43469.70) | [JSON](results/m3/latency-mac-cpu-hf-generate.json) |
 
+M2 refills a shared set of in-process futures after `FIRST_COMPLETED` and warms up before each run, while M3 refills individual SSE clients and warms up once per concurrency, which leaves the cause of the throughput gap unresolved.
+
+Swap in use before each measured run, in run order and in the units reported by macOS.
+
+| Engine | Concurrency | Swap in use |
+| --- | --- | --- |
+| Spindle | 1 | 3923.62M / 3851.62M / 3811.62M |
+| Spindle | 4 | 3803.62M / 3795.62M / 3795.62M |
+| Spindle | 8 | 3787.62M / 3779.62M / 3771.62M |
+| Spindle | 16 | 3731.62M / 3752.00M / 3744.00M |
+| HF generate | 1 | 3819.06M / 3771.00M / 3747.00M |
+| HF generate | 4 | 3715.00M / 3699.00M / 3683.00M |
+| HF generate | 8 | 3675.00M / 3635.00M / 3635.00M |
+| HF generate | 16 | 3635.00M / 3539.00M / 3539.00M |
+
 Commands from the repository root and their output files.
 
 - [latency-mac-cpu-spindle](results/m3/latency-mac-cpu-spindle.json) · `uv run --project python/spindle_runner python bench/latency_m3.py` · [raw samples](results/m3/latency-mac-cpu-spindle-samples.json)
 - [latency-mac-cpu-hf-generate](results/m3/latency-mac-cpu-hf-generate.json) · `uv run --project python/spindle_runner python bench/latency_m3.py` · [raw samples](results/m3/latency-mac-cpu-hf-generate-samples.json)
+
+## M4 Mac HTTP streaming (Mac CPU, Apple M2, float32)
+
+The three engines replay the [same frozen trace](bench/prompts/throughput_v1.jsonl) with a 64-token cap and a maximum Spindle batch of 16. Each concurrency starts with 4 excluded warmups, followed by 3 measured runs. Cells show the median (min / max). The Rust ratio uses Python's median throughput at matching concurrency. The load generator measures TTFT from client dispatch on localhost. The gateway's Prometheus TTFT starts at gateway receipt.
+
+M4 missed the stop rule. Rust had lower median scheduler overhead at every batch size. Rust fell below 0.95x Python throughput at concurrency levels 8 and 16. At concurrency 8, measured run 1 step 3 spent 0.003 ms in the scheduler and 117.156 ms on the worker call, including 116.163 ms of worker compute.
+
+| Concurrency | Engine | Output tokens/s | Rust / Python | TTFT (ms) | Inter-token gap (ms) | End-to-end (ms) | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Spindle Rust | 20.52 (19.93 / 20.65) | 0.984x (0.956 / 0.991) | p50 121.70 (120.40 / 126.55)<br>p99 342.34 (340.35 / 364.41) | p50 45.95 (45.92 / 46.61)<br>p99 65.08 (58.98 / 72.23) | p50 3030.44 (3014.43 / 3095.82)<br>p99 3232.50 (3131.02 / 3424.85) | [JSON](results/m4/latency-mac-cpu-spindle-rust.json) |
+| 1 | Spindle Python | 20.84 (20.81 / 20.99) | — | p50 121.32 (120.64 / 121.37)<br>p99 347.06 (342.16 / 349.05) | p50 45.49 (45.33 / 45.76)<br>p99 54.83 (53.92 / 56.47) | p50 3006.19 (2969.79 / 3018.43)<br>p99 3132.64 (3127.45 / 3150.16) | [JSON](results/m4/latency-mac-cpu-spindle-python.json) |
+| 1 | HF generate | 21.91 (21.76 / 21.95) | — | p50 118.53 (117.83 / 118.65)<br>p99 334.94 (329.15 / 359.49) | p50 43.49 (43.39 / 43.55)<br>p99 52.17 (49.38 / 53.09) | p50 2865.00 (2861.26 / 2872.87)<br>p99 2972.03 (2944.27 / 3196.85) | [JSON](results/m4/latency-mac-cpu-hf-generate.json) |
+| 4 | Spindle Rust | 27.78 (27.12 / 29.20) | 0.950x (0.928 / 0.999) | p50 259.02 (243.24 / 262.26)<br>p99 617.88 (572.57 / 662.78) | p50 119.96 (117.82 / 121.20)<br>p99 278.00 (267.07 / 349.30) | p50 8419.31 (8133.69 / 8705.72)<br>p99 9519.28 (9006.12 / 9952.15) | [JSON](results/m4/latency-mac-cpu-spindle-rust.json) |
+| 4 | Spindle Python | 29.24 (27.82 / 30.53) | — | p50 247.24 (237.12 / 250.45)<br>p99 581.18 (507.69 / 630.40) | p50 116.56 (114.24 / 117.00)<br>p99 281.49 (255.74 / 377.95) | p50 7934.74 (7808.98 / 8078.65)<br>p99 9193.63 (8749.22 / 12157.93) | [JSON](results/m4/latency-mac-cpu-spindle-python.json) |
+| 4 | HF generate | 21.84 (21.09 / 21.95) | — | p50 8039.23 (8026.69 / 8055.59)<br>p99 8994.86 (8905.25 / 12145.18) | p50 43.50 (43.25 / 43.56)<br>p99 52.62 (49.89 / 87.59) | p50 10403.04 (10385.93 / 10543.15)<br>p99 11581.57 (11569.83 / 15004.41) | [JSON](results/m4/latency-mac-cpu-hf-generate.json) |
+| 8 | Spindle Rust | 39.74 (39.19 / 46.28) | 0.815x (0.804 / 0.950) **Miss** | p50 522.28 (416.63 / 539.13)<br>p99 1096.55 (1049.22 / 1162.75) | p50 126.98 (126.63 / 127.27)<br>p99 553.20 (429.82 / 761.87) | p50 9135.73 (9091.91 / 9980.70)<br>p99 15644.33 (10853.66 / 17922.40) | [JSON](results/m4/latency-mac-cpu-spindle-rust.json) |
+| 8 | Spindle Python | 48.74 (39.37 / 49.08) | — | p50 267.72 (264.42 / 409.43)<br>p99 988.53 (977.99 / 1204.29) | p50 122.50 (121.16 / 126.74)<br>p99 485.45 (483.60 / 779.36) | p50 8765.00 (8683.05 / 10059.11)<br>p99 10561.57 (10328.73 / 15035.49) | [JSON](results/m4/latency-mac-cpu-spindle-python.json) |
+| 8 | HF generate | 22.14 (19.86 / 22.27) | — | p50 17038.11 (16939.60 / 17362.52)<br>p99 19786.46 (19554.61 / 27607.14) | p50 42.84 (42.52 / 43.33)<br>p99 53.79 (51.50 / 102.66) | p50 18986.35 (18256.35 / 19393.37)<br>p99 22499.00 (22237.83 / 30359.31) | [JSON](results/m4/latency-mac-cpu-hf-generate.json) |
+| 16 | Spindle Rust | 69.69 (62.40 / 76.64) | 0.911x (0.815 / 1.001) **Miss** | p50 1323.66 (1264.16 / 1487.92)<br>p99 2557.51 (2462.57 / 2626.30) | p50 136.80 (134.31 / 147.06)<br>p99 665.40 (413.41 / 854.74) | p50 10050.67 (9617.48 / 11386.62)<br>p99 14909.20 (12665.69 / 16484.42) | [JSON](results/m4/latency-mac-cpu-spindle-rust.json) |
+| 16 | Spindle Python | 76.53 (66.74 / 78.55) | — | p50 711.18 (683.04 / 968.24)<br>p99 2453.46 (2415.56 / 2760.77) | p50 132.28 (131.02 / 140.49)<br>p99 1106.25 (1094.60 / 1136.10) | p50 9366.86 (9349.07 / 10445.65)<br>p99 13018.69 (12448.06 / 15346.93) | [JSON](results/m4/latency-mac-cpu-spindle-python.json) |
+| 16 | HF generate | 21.49 (21.43 / 22.32) | — | p50 31849.31 (31443.84 / 32018.30)<br>p99 42920.88 (40598.73 / 43065.72) | p50 42.69 (42.51 / 43.24)<br>p99 64.70 (53.18 / 80.49) | p50 34632.54 (34124.68 / 34758.25)<br>p99 45817.26 (43304.72 / 45832.42) | [JSON](results/m4/latency-mac-cpu-hf-generate.json) |
+
+Worker latency summarizes HTTP calls within each run. KV waste samples written slots before the scheduler frees finished requests.
+
+| Concurrency | Worker round trip (ms) | Worker compute (ms) | Paged mean waste | Paged max waste | Contiguous mean waste | Contiguous max waste |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | p50 45.95 (45.93 / 46.62)<br>p99 119.55 (118.86 / 123.71) | p50 45.06 (45.05 / 45.71)<br>p99 118.71 (118.02 / 122.51) | 8.9% (8.9% / 8.9%) | 31.2% (31.2% / 31.2%) | 29.5% (29.5% / 29.5%) | 70.5% (70.5% / 70.5%) |
+| 4 | p50 119.64 (117.70 / 120.74)<br>p99 243.65 (160.61 / 329.98) | p50 118.68 (116.70 / 119.77)<br>p99 242.29 (159.42 / 328.04) | 8.5% (8.5% / 8.5%) | 22.9% (22.9% / 22.9%) | 28.1% (28.1% / 28.1%) | 62.6% (60.8% / 62.6%) |
+| 8 | p50 125.12 (123.00 / 125.92)<br>p99 567.75 (369.14 / 731.17) | p50 124.08 (122.06 / 124.90)<br>p99 565.21 (368.01 / 727.63) | 8.3% (8.3% / 8.3%) | 22.9% (22.9% / 22.9%) | 26.7% (26.7% / 26.7%) | 62.6% (62.6% / 62.6%) |
+| 16 | p50 134.11 (131.98 / 138.26)<br>p99 976.35 (825.68 / 1070.32) | p50 133.06 (130.95 / 137.27)<br>p99 974.89 (824.55 / 1066.78) | 8.3% (8.3% / 8.3%) | 22.9% (22.9% / 22.9%) | 26.3% (26.3% / 26.3%) | 62.6% (62.6% / 62.6%) |
+
+Swap in use before each measured run, in run order and in the units reported by macOS.
+
+| Engine | Concurrency | Swap in use |
+| --- | --- | --- |
+| Spindle Rust | 1 | 3339.19M / 3299.19M / 3275.19M |
+| Spindle Rust | 4 | 3243.19M / 3227.19M / 3219.19M |
+| Spindle Rust | 8 | 3147.12M / 3202.19M / 3313.25M |
+| Spindle Rust | 16 | 3305.25M / 3402.44M / 3378.44M |
+| Spindle Python | 1 | 3491.12M / 3475.12M / 3443.12M |
+| Spindle Python | 4 | 3411.12M / 3403.12M / 3315.00M |
+| Spindle Python | 8 | 3291.00M / 3570.75M / 3570.75M |
+| Spindle Python | 16 | 3530.75M / 3522.75M / 3522.75M |
+| HF generate | 1 | 3556.25M / 3548.25M / 3548.25M |
+| HF generate | 4 | 3460.25M / 3452.25M / 3444.25M |
+| HF generate | 8 | 3428.25M / 3412.25M / 3412.25M |
+| HF generate | 16 | 3788.06M / 3660.06M / 3644.06M |
+
+Commands from the repository root and their output files.
+
+- [latency-mac-cpu-spindle-rust](results/m4/latency-mac-cpu-spindle-rust.json) · `uv run --project python/spindle_runner python bench/latency_m4.py` · [raw samples](results/m4/latency-mac-cpu-spindle-rust-samples.json)
+- [latency-mac-cpu-spindle-python](results/m4/latency-mac-cpu-spindle-python.json) · `uv run --project python/spindle_runner python bench/latency_m4.py` · [raw samples](results/m4/latency-mac-cpu-spindle-python-samples.json)
+- [latency-mac-cpu-hf-generate](results/m4/latency-mac-cpu-hf-generate.json) · `uv run --project python/spindle_runner python bench/latency_m4.py` · [raw samples](results/m4/latency-mac-cpu-hf-generate-samples.json)
+
+## M4 scheduler and allocator overhead (Mac CPU, Apple M2, integer token ids)
+
+For each batch size, 5 repetitions measure steps with a deterministic fake runner and 64 new tokens per request. Each cell shows the median of the run percentiles (min / max).
+
+| Batch size | Rust p50 (ns) | Rust p99 (ns) | Python p50 (ns) | Python p99 (ns) | Python / Rust p50 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 125 (125 / 125) | 352 (310 / 477) | 2542 (2541 / 2625) | 4011 (3875 / 5131) | 20.34x |
+| 4 | 292 (292 / 292) | 834 (708 / 917) | 4125 (4042 / 4208) | 7916 (7636 / 10394) | 14.13x |
+| 8 | 542 (542 / 542) | 1477 (1416 / 1515) | 5917 (5875 / 6125) | 12685 (12162 / 12875) | 10.92x |
+| 16 | 1042 (1000 / 1042) | 2894 (2708 / 3121) | 9583 (9542 / 9625) | 21765 (21673 / 22811) | 9.20x |
+
+Swap in use before each measured run, in run order and in the units reported by macOS.
+
+| Engine | Batch size | Swap in use |
+| --- | --- | --- |
+| Rust | 1 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+| Rust | 4 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+| Rust | 8 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+| Rust | 16 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+| Python | 1 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+| Python | 4 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+| Python | 8 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+| Python | 16 | 3213.88M / 3213.88M / 3213.88M / 3213.88M / 3213.88M |
+
+Commands from the repository root and their output files.
+
+- [sched-overhead-mac-cpu-rust](results/m4/sched-overhead-mac-cpu-rust.json) · `cargo run --release --locked -p spindle-core --bin sched-overhead` · raw samples are in the same file
+- [sched-overhead-mac-cpu-python](results/m4/sched-overhead-mac-cpu-python.json) · `uv run --project python/spindle_runner python bench/sched_overhead.py` · raw samples are in the same file
 
 ## Rented GPU ([named GPU])
 
