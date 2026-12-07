@@ -1,0 +1,433 @@
+{
+  "schema_version": 1,
+  "benchmark": "throughput_m2",
+  "engine": "spindle",
+  "git_sha": "34e2552343c58520901df00aa90a2a7ae9a3a464",
+  "git_dirty": false,
+  "command": "uv run --project python/spindle_runner python bench/throughput_m2.py --engine spindle",
+  "started_at": "2026-12-07T20:14:52Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    }
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "trace": "bench/prompts/throughput_v1.jsonl",
+  "warmup_requests": 4,
+  "runs": 3,
+  "concurrency": [
+    1,
+    4,
+    8,
+    16
+  ],
+  "settings": {
+    "max_new_tokens": 64,
+    "max_batch_size": 16,
+    "kv_block_size": 16,
+    "kv_num_blocks": 1024,
+    "mode": "closed loop: exactly N requests in flight until the trace is done"
+  },
+  "baseline": {
+    "file": "results/m2/throughput-mac-cpu-hf-generate.json",
+    "git_sha": "0610c282b7008cd7f71fc23c691006358747995c",
+    "throughput_median": 22.967215063365373
+  },
+  "notes": "ratio_vs_hf_cN = Spindle median throughput at concurrency N divided by the Hugging Face generate median, which is the SERIAL (one-at-a-time) baseline at every level; its min and max use Spindle's min and max over the same HF median. kv_waste is sampled after every scheduler step (after writes, before frees); contiguous_waste is what M1's per-request contiguous cache would waste for the same running requests at the same step. Per-run mean and max are reported with their spread over runs.",
+  "metrics": {
+    "throughput_c1": {
+      "value": 20.281408293685747,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 18.798270281476153,
+        "median": 20.281408293685747,
+        "max": 20.8903332268652
+      },
+      "samples": [
+        20.8903332268652,
+        18.798270281476153,
+        20.281408293685747
+      ]
+    },
+    "ratio_vs_hf_c1": {
+      "value": 0.8830591013203115,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.8184827907786245,
+        "median": 0.8830591013203115,
+        "max": 0.9095718905940419
+      }
+    },
+    "kv_waste_mean_c1": {
+      "value": 0.08905809951008956,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.08905809951008956,
+        "median": 0.08905809951008956,
+        "max": 0.08905809951008956
+      },
+      "samples": [
+        0.08905809951008956,
+        0.08905809951008956,
+        0.08905809951008956
+      ]
+    },
+    "kv_waste_max_c1": {
+      "value": 0.3125,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.3125,
+        "median": 0.3125,
+        "max": 0.3125
+      },
+      "samples": [
+        0.3125,
+        0.3125,
+        0.3125
+      ]
+    },
+    "contiguous_waste_mean_c1": {
+      "value": 0.29535604650236813,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.29535604650236813,
+        "median": 0.29535604650236813,
+        "max": 0.29535604650236813
+      },
+      "samples": [
+        0.29535604650236813,
+        0.29535604650236813,
+        0.29535604650236813
+      ]
+    },
+    "contiguous_waste_max_c1": {
+      "value": 0.7045454545454546,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.7045454545454546,
+        "median": 0.7045454545454546,
+        "max": 0.7045454545454546
+      },
+      "samples": [
+        0.7045454545454546,
+        0.7045454545454546,
+        0.7045454545454546
+      ]
+    },
+    "mean_batch_size_c1": {
+      "value": 1,
+      "unit": "batch",
+      "spread": {
+        "min": 1,
+        "median": 1,
+        "max": 1
+      },
+      "samples": [
+        1,
+        1,
+        1
+      ]
+    },
+    "throughput_c4": {
+      "value": 30.192125738399962,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 29.738592227070114,
+        "median": 30.192125738399962,
+        "max": 30.244760657034877
+      },
+      "samples": [
+        30.244760657034877,
+        30.192125738399962,
+        29.738592227070114
+      ]
+    },
+    "ratio_vs_hf_c4": {
+      "value": 1.3145749563062579,
+      "unit": "ratio",
+      "spread": {
+        "min": 1.294827959986566,
+        "median": 1.3145749563062579,
+        "max": 1.3168666977511696
+      }
+    },
+    "kv_waste_mean_c4": {
+      "value": 0.08449178977606185,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.08449178977606185,
+        "median": 0.08449178977606185,
+        "max": 0.08449178977606185
+      },
+      "samples": [
+        0.08449178977606185,
+        0.08449178977606185,
+        0.08449178977606185
+      ]
+    },
+    "kv_waste_max_c4": {
+      "value": 0.21666666666666667,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.21666666666666667,
+        "median": 0.21666666666666667,
+        "max": 0.21666666666666667
+      },
+      "samples": [
+        0.21666666666666667,
+        0.21666666666666667,
+        0.21666666666666667
+      ]
+    },
+    "contiguous_waste_mean_c4": {
+      "value": 0.28025654111083836,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.28025654111083836,
+        "median": 0.28025654111083836,
+        "max": 0.28025654111083836
+      },
+      "samples": [
+        0.28025654111083836,
+        0.28025654111083836,
+        0.28025654111083836
+      ]
+    },
+    "contiguous_waste_max_c4": {
+      "value": 0.6078431372549019,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.6078431372549019,
+        "median": 0.6078431372549019,
+        "max": 0.6078431372549019
+      },
+      "samples": [
+        0.6078431372549019,
+        0.6078431372549019,
+        0.6078431372549019
+      ]
+    },
+    "mean_batch_size_c4": {
+      "value": 3.7111111111111112,
+      "unit": "batch",
+      "spread": {
+        "min": 3.7111111111111112,
+        "median": 3.7111111111111112,
+        "max": 3.7111111111111112
+      },
+      "samples": [
+        3.7111111111111112,
+        3.7111111111111112,
+        3.7111111111111112
+      ]
+    },
+    "throughput_c8": {
+      "value": 44.04507122030031,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 21.174534893877443,
+        "median": 44.04507122030031,
+        "max": 47.266086150430354
+      },
+      "samples": [
+        47.266086150430354,
+        44.04507122030031,
+        21.174534893877443
+      ]
+    },
+    "ratio_vs_hf_c8": {
+      "value": 1.9177366998472478,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9219461234397807,
+        "median": 1.9177366998472478,
+        "max": 2.057980735584425
+      }
+    },
+    "kv_waste_mean_c8": {
+      "value": 0.08286574664708707,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.08286574664708707,
+        "median": 0.08286574664708707,
+        "max": 0.08286574664708707
+      },
+      "samples": [
+        0.08286574664708707,
+        0.08286574664708707,
+        0.08286574664708707
+      ]
+    },
+    "kv_waste_max_c8": {
+      "value": 0.171875,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.171875,
+        "median": 0.171875,
+        "max": 0.171875
+      },
+      "samples": [
+        0.171875,
+        0.171875,
+        0.171875
+      ]
+    },
+    "contiguous_waste_mean_c8": {
+      "value": 0.2657684110922232,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.2657684110922232,
+        "median": 0.2657684110922232,
+        "max": 0.2657684110922232
+      },
+      "samples": [
+        0.2657684110922232,
+        0.2657684110922232,
+        0.2657684110922232
+      ]
+    },
+    "contiguous_waste_max_c8": {
+      "value": 0.6004842615012107,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.6004842615012107,
+        "median": 0.6004842615012107,
+        "max": 0.6004842615012107
+      },
+      "samples": [
+        0.6004842615012107,
+        0.6004842615012107,
+        0.6004842615012107
+      ]
+    },
+    "mean_batch_size_c8": {
+      "value": 6.653386454183267,
+      "unit": "batch",
+      "spread": {
+        "min": 6.653386454183267,
+        "median": 6.653386454183267,
+        "max": 6.653386454183267
+      },
+      "samples": [
+        6.653386454183267,
+        6.653386454183267,
+        6.653386454183267
+      ]
+    },
+    "throughput_c16": {
+      "value": 49.71729870971427,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 47.998923267366514,
+        "median": 49.71729870971427,
+        "max": 54.537571038442614
+      },
+      "samples": [
+        47.998923267366514,
+        49.71729870971427,
+        54.537571038442614
+      ]
+    },
+    "ratio_vs_hf_c16": {
+      "value": 2.1647073261841623,
+      "unit": "ratio",
+      "spread": {
+        "min": 2.089888701566121,
+        "median": 2.1647073261841623,
+        "max": 2.3745835482437134
+      }
+    },
+    "kv_waste_mean_c16": {
+      "value": 0.08173260187210378,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.08173260187210378,
+        "median": 0.08173260187210378,
+        "max": 0.08173260187210378
+      },
+      "samples": [
+        0.08173260187210378,
+        0.08173260187210378,
+        0.08173260187210378
+      ]
+    },
+    "kv_waste_max_c16": {
+      "value": 0.11961206896551724,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.11961206896551724,
+        "median": 0.11961206896551724,
+        "max": 0.11961206896551724
+      },
+      "samples": [
+        0.11961206896551724,
+        0.11961206896551724,
+        0.11961206896551724
+      ]
+    },
+    "contiguous_waste_mean_c16": {
+      "value": 0.2605431232068338,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.2605431232068338,
+        "median": 0.2605431232068338,
+        "max": 0.2605431232068338
+      },
+      "samples": [
+        0.2605431232068338,
+        0.2605431232068338,
+        0.2605431232068338
+      ]
+    },
+    "contiguous_waste_max_c16": {
+      "value": 0.4466456551103107,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.4466456551103107,
+        "median": 0.4466456551103107,
+        "max": 0.4466456551103107
+      },
+      "samples": [
+        0.4466456551103107,
+        0.4466456551103107,
+        0.4466456551103107
+      ]
+    },
+    "mean_batch_size_c16": {
+      "value": 13.149606299212598,
+      "unit": "batch",
+      "spread": {
+        "min": 13.149606299212598,
+        "median": 13.149606299212598,
+        "max": 13.149606299212598
+      },
+      "samples": [
+        13.149606299212598,
+        13.149606299212598,
+        13.149606299212598
+      ]
+    }
+  },
+  "raw_samples_path": "results/m2/throughput-mac-cpu-spindle-samples.json"
+}
