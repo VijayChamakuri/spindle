@@ -160,3 +160,17 @@ def test_randomized_alloc_append_free_invariants() -> None:
             a.free(rid)
         assert a.stats().blocks_in_use == 0, f"trial {trial} leaked blocks"
         a.check_invariants()
+
+
+def test_freed_history_is_bounded_and_reused_ids_are_live() -> None:
+    allocator = BlockAllocator(1, 4)
+    for rid in range(allocator.RECENT_FREES + 1):
+        allocator.allocate(rid, 1)
+        allocator.free(rid)
+    with pytest.raises(UnknownRequestError):
+        allocator.free(0)
+    recent_id = allocator.RECENT_FREES
+    with pytest.raises(DoubleFreeError):
+        allocator.free(recent_id)
+    allocator.allocate(recent_id, 1)
+    assert allocator.free(recent_id) == [0]

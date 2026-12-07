@@ -13,7 +13,7 @@ import logging
 import queue
 import threading
 from collections.abc import Sequence
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass
 
 import torch
@@ -21,7 +21,7 @@ import torch
 from spindle_runner.kv_blocks import BlockAllocator, PagedBatchView, PagedKVPool, Segment
 from spindle_runner.model.qwen2 import Qwen2Model
 from spindle_runner.providers import GenerationResult, StopCheck
-from spindle_runner.scheduler import Request, Scheduler, StepRunner, StepStats
+from spindle_runner.scheduler import Request, Scheduler, StepRunner, StepStats, TokenHandler
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +75,7 @@ class PagedModelRunner:
 class _Submit:
     request: Request
     future: Future[GenerationResult]
+    accepted: Future[None] | None
 
 
 @dataclass
@@ -98,6 +99,7 @@ class BatchedEngine:
         self._futures: dict[int, Future[GenerationResult]] = {}
         self._thread: threading.Thread | None = None
         self._start_lock = threading.Lock()
+        self._stopping = False
 
     @property
     def eos_token_ids(self) -> frozenset[int]:
@@ -120,21 +122,32 @@ class BatchedEngine:
         prompt_token_ids: list[int],
         max_new_tokens: int,
         should_stop: StopCheck | None = None,
+        *,
+        on_token: TokenHandler | None = None,
+        accepted: Future[None] | None = None,
     ) -> tuple[int, Future[GenerationResult]]:
         """Like :meth:`submit`, also returning the request id for :meth:`cancel`."""
         future: Future[GenerationResult] = Future()
         request_id = next(self._ids)
         if max_new_tokens == 0:
             future.set_result(GenerationResult([], "length"))
+            if accepted is not None:
+                _resolve(accepted)
             return request_id, future
         if len(prompt_token_ids) + max_new_tokens > self.max_context:
             raise ValueError(
                 f"prompt ({len(prompt_token_ids)} tokens) plus max_new_tokens "
                 f"({max_new_tokens}) exceeds the model context of {self.max_context}"
             )
-        request = Request(request_id, list(prompt_token_ids), max_new_tokens, should_stop)
-        self._ensure_started()
-        self._inbox.put(_Submit(request, future))
+        request = Request(
+            request_id, list(prompt_token_ids), max_new_tokens, should_stop, on_token=on_token
+        )
+        future.add_done_callback(lambda done: self.cancel(request_id) if done.cancelled() else None)
+        with self._start_lock:
+            if self._stopping:
+                raise RequestCancelledError("engine is stopping")
+            self._ensure_started()
+            self._inbox.put(_Submit(request, future, accepted))
         return request_id, future
 
     def cancel(self, request_id: int) -> None:
@@ -149,33 +162,38 @@ class BatchedEngine:
         return self.submit(prompt_token_ids, max_new_tokens, should_stop).result()
 
     def stop(self, timeout: float | None = 10.0) -> None:
-        thread = self._thread
-        if thread is not None and thread.is_alive():
-            self._inbox.put(_STOP)
+        with self._start_lock:
+            thread = self._thread
+            if thread is not None and not self._stopping:
+                self._stopping = True
+                self._inbox.put(_STOP)
+        if thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
 
     # -- loop thread -------------------------------------------------------------------
 
     def _ensure_started(self) -> None:
-        with self._start_lock:
-            if self._thread is None or not self._thread.is_alive():
-                self._thread = threading.Thread(
-                    target=self._loop, name="spindle-engine", daemon=True
-                )
-                self._thread.start()
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._loop, name="spindle-engine", daemon=True)
+            self._thread.start()
 
     def _loop(self) -> None:
         while True:
             block = not self.scheduler.has_work()
             if not self._drain(block):
                 self._fail_all(RequestCancelledError("engine stopped"))
+                with self._start_lock:
+                    self._thread = None
+                    self._stopping = False
                 return
             if not self.scheduler.has_work():
                 continue
             try:
                 finished = self.scheduler.step()
-            except Exception as err:  # noqa: BLE001 - report to every caller, keep serving
-                log.exception("engine step failed; dropping in-flight requests")
+            except BaseException as err:  # noqa: BLE001 - fail in-flight callers and keep serving
+                log.error(
+                    "engine step failed (%s); dropping in-flight requests", type(err).__name__
+                )
                 self._fail_all(err)
                 continue
             if self.record_stats and self.scheduler.last_stats is not None:
@@ -183,7 +201,7 @@ class BatchedEngine:
             for r in finished:
                 fut = self._futures.pop(r.request_id)
                 assert r.finish_reason is not None
-                fut.set_result(GenerationResult(list(r.output), r.finish_reason))
+                _resolve(fut, GenerationResult(list(r.output), r.finish_reason))
 
     def _drain(self, block: bool) -> bool:
         """Apply queued commands; return False when asked to stop."""
@@ -203,21 +221,42 @@ class BatchedEngine:
     def _apply(self, item: object) -> None:
         if isinstance(item, _Submit):
             try:
+                if item.future.cancelled():
+                    raise RequestCancelledError("caller cancelled")
                 self.scheduler.submit(item.request)
             except Exception as err:  # noqa: BLE001 - rejection goes to the caller
-                item.future.set_exception(err)
+                if item.accepted is not None:
+                    _resolve(item.accepted, error=err)
+                _resolve(item.future, error=err)
                 return
             self._futures[item.request.request_id] = item.future
+            if item.accepted is not None:
+                _resolve(item.accepted)
         elif isinstance(item, _Cancel):
             if self.scheduler.cancel(item.request_id) is not None:
                 fut = self._futures.pop(item.request_id)
-                fut.set_exception(RequestCancelledError(f"request {item.request_id} cancelled"))
+                _resolve(fut, error=RequestCancelledError("request cancelled"))
 
     def _fail_all(self, err: BaseException) -> None:
         for r in self.scheduler.abort_all():
             fut = self._futures.pop(r.request_id, None)
-            if fut is not None and not fut.done():
-                fut.set_exception(err)
+            if fut is not None:
+                _resolve(fut, error=err)
+
+
+def _resolve[T](
+    future: Future[T], result: T | None = None, *, error: BaseException | None = None
+) -> None:
+    try:
+        if error is None:
+            future.set_result(result)
+        else:
+            future.set_exception(error)
+    except InvalidStateError:
+        # The caller can cancel between any state inspection and settlement.
+        pass
+    except BaseException:  # noqa: BLE001 - a caller's done callback must not kill the loop
+        log.error("future callback failed")
 
 
 def build_fake_engine(

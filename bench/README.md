@@ -33,6 +33,35 @@ uv run --project python/spindle_runner python bench/throughput_m2.py --engine sp
 
 `_common.py` holds the shared git, hardware and software stamps every result file carries.
 
-## Coming in M3
+## HTTP streaming and latency, M3
 
-An HTTP load generator that replays request traces against the server at fixed concurrency levels, the traces themselves, and runner scripts that drive the baselines (Hugging Face generate, vLLM and llama.cpp) on the same hardware and prompts. Every script writes raw JSON into `results/` following the schema in `results/README.md`.
+Run the Hugging Face reference server from the repository root. It reuses the
+pinned cache and serves streaming chat on `127.0.0.1:8803`. Requests wait for one
+generation lock, so queue time is part of client TTFT.
+
+```sh
+uv run --project python/spindle_runner python bench/hf_server.py
+```
+
+Point the load generator at a full chat completions URL. The endpoint must
+emit final usage via `stream_options.include_usage`. The default trace is
+`bench/prompts/throughput_v1.jsonl`; use `--trace` to replay another JSONL file
+with unique ids and chat message arrays. The load generator emits JSON to stdout.
+
+```sh
+uv run --project python/spindle_runner python bench/loadgen.py --url http://127.0.0.1:8803/v1/chat/completions --model Qwen/Qwen2.5-0.5B-Instruct --concurrency 4
+```
+
+For the fixed Mac sweep, stop any manually started servers and use a clean
+checkout. The driver starts and stops each model server in turn, verifies
+per-prompt token counts, and writes both summaries and per-request samples to
+`results/m3/`. Commit those results, then regenerate the tables.
+
+```sh
+uv run --project python/spindle_runner python bench/latency_m3.py
+uv run --project python/spindle_runner python scripts/gen_benchmarks.py
+```
+
+The driver uses float32 CPU weights from the cache, the same chat template
+and greedy token cap for both engines, and the frozen throughput trace. The
+settings and timing definitions are recorded in [ADR 0005](../docs/adr/0005-m3-streaming-metrics-latency.md).

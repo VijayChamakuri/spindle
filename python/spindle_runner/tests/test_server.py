@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -85,7 +87,8 @@ def test_stop_sequence_ends_generation(client: TestClient) -> None:
         ({"temperature": 3}, "temperature"),
         ({"top_p": 0.9}, "top_p"),
         ({"n": 2}, "n"),
-        ({"stream": True}, "stream"),
+        ({"stream": "true"}, "stream"),
+        ({"stream": True, "stream_options": {"include_usage": 1}}, "stream_options.include_usage"),
         ({"tools": [{"type": "function", "function": {"name": "f"}}]}, "tools"),
         ({"max_tokens": 0}, "max_tokens"),
         ({"max_completion_tokens": "5"}, "max_completion_tokens"),
@@ -249,7 +252,8 @@ class _GatedRunner(FakeStepRunner):
         return super().prefill(request)
 
 
-def test_queue_full_returns_429() -> None:
+@pytest.mark.parametrize("stream", [False, True])
+def test_queue_full_returns_429(stream: bool) -> None:
     runner = _GatedRunner()
     scheduler = Scheduler(BlockAllocator(64, 4), runner, frozenset(), 1, 1)
     engine = BatchedEngine(scheduler, max_context=4096)
@@ -267,9 +271,11 @@ def test_queue_full_returns_429() -> None:
     async def scenario() -> list[httpx.Response]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            first = asyncio.create_task(client.post(URL, json=body()))
+            first = asyncio.create_task(client.post(URL, json=body(stream=stream)))
             await asyncio.to_thread(runner.entered.wait, 30)  # A is running, loop is busy
-            rest = [asyncio.create_task(client.post(URL, json=body())) for _ in range(2)]
+            rest = [
+                asyncio.create_task(client.post(URL, json=body(stream=stream))) for _ in range(2)
+            ]
             while engine._inbox.qsize() < 2:  # B and C are submitted, not yet drained
                 await asyncio.sleep(0.01)
             runner.release.set()
@@ -281,3 +287,112 @@ def test_queue_full_returns_429() -> None:
     assert err["code"] == "queue_full"
     assert "queue is full" in err["message"]
     engine.stop()
+
+
+@pytest.mark.parametrize("stop", [None, ["AB", "ABC"], ["@AB", "BCD"], ["?@"]])
+def test_stream_matches_json_and_never_leaks_stop(client: TestClient, stop) -> None:
+    payload = body(max_tokens=10, stop=stop)
+    expected = client.post(URL, json=payload).json()
+    response = client.post(
+        URL, json={**payload, "stream": True, "stream_options": {"include_usage": True}}
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    *lines, done = [line for line in response.text.splitlines() if line]
+    assert done == "data: [DONE]"
+    chunks = [json.loads(line.removeprefix("data: ")) for line in lines]
+    assert {chunk["object"] for chunk in chunks} == {"chat.completion.chunk"}
+    assert len({chunk["id"] for chunk in chunks}) == 1
+    assert chunks[0]["choices"][0]["delta"] == {"role": "assistant"}
+    text = "".join(chunk["choices"][0]["delta"]["content"] for chunk in chunks[1:-2])
+    assert text == expected["choices"][0]["message"]["content"]
+    assert chunks[-2]["choices"][0]["finish_reason"] == expected["choices"][0]["finish_reason"]
+    assert chunks[-1]["choices"] == []
+    assert chunks[-1]["usage"] == expected["usage"]
+
+
+def test_stream_disconnect_cancels_running_request() -> None:
+    class GatedDecode(FakeStepRunner):
+        def decode(self, requests):
+            entered.set()
+            assert release.wait(5)
+            return super().decode(requests)
+
+    entered, release = threading.Event(), threading.Event()
+    served = build_served_model(load_config({}))
+    engine = served.engine
+    engine.scheduler.runner = GatedDecode()
+    app = create_app(served)
+
+    async def disconnect_after_token():
+        incoming = asyncio.Queue()
+        await incoming.put({"type": "http.request", "body": json.dumps(body(stream=True)).encode()})
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+            if b'"content"' in message.get("body", b""):
+                assert await asyncio.to_thread(entered.wait, 5)
+                assert engine.scheduler.allocator.stats().blocks_in_use > 0
+                await incoming.put({"type": "http.disconnect"})
+
+        await asyncio.wait_for(
+            app(
+                {
+                    "type": "http",
+                    "asgi": {"spec_version": "2.4"},
+                    "method": "POST",
+                    "path": URL,
+                    "headers": [],
+                    "query_string": b"",
+                },
+                incoming.get,
+                send,
+            ),
+            timeout=5,
+        )
+        assert not any(b"[DONE]" in message.get("body", b"") for message in sent)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            metrics = await client.get("/metrics")
+        assert 'requests_total{finish_reason="cancelled",status="499"} 1.0' in metrics.text
+
+    try:
+        asyncio.run(disconnect_after_token())
+        release.set()
+        assert engine.submit([1], 1).result(5).token_ids == [2]
+        assert engine.scheduler.allocator.stats().blocks_in_use == 0
+    finally:
+        release.set()
+        engine.stop()
+
+
+def test_metrics_describe_stream_and_reset_gauges(client: TestClient) -> None:
+    from prometheus_client.parser import text_string_to_metric_families
+
+    assert client.post(URL, json=body(max_tokens=3, stream=True)).status_code == 200
+    assert client.post(URL, json=body(max_tokens=0)).status_code == 400
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    samples = {
+        (
+            sample.name.removeprefix("spindle_runner_"),
+            tuple(sorted(sample.labels.items())),
+        ): sample.value
+        for family in text_string_to_metric_families(response.text)
+        for sample in family.samples
+    }
+    assert samples["queue_time_seconds_count", ()] == 1
+    assert samples["batch_size_count", ()] == 2
+    assert samples["ttft_seconds_count", ()] == 1
+    assert samples["inter_token_latency_seconds_count", ()] == 2
+    assert samples["request_latency_seconds_count", ()] == 2
+    assert samples["generated_tokens_total", ()] == 3
+    assert samples["kv_blocks_total", ()] == 1024
+    assert samples["kv_blocks_in_use", ()] == 0
+    assert samples["running_requests", ()] == 0
+    assert samples["waiting_requests", ()] == 0
+    assert samples["requests_total", (("finish_reason", "length"), ("status", "200"))] == 1
+    assert samples["requests_total", (("finish_reason", "none"), ("status", "400"))] == 1
