@@ -27,7 +27,8 @@ def test_prefill_logits_and_greedy_match_transformers(tiny_checkpoint, tied: boo
     ours = load_model(path)
     assert (ours.head is None) == tied
     engine = GreedyEngine(ours, eos_token_ids=frozenset())
-    gen_cfg = GenerationConfig(
+    # Replace rather than merge the saved generation config so the reference is pure argmax.
+    reference.generation_config = GenerationConfig(
         do_sample=False, max_new_tokens=NEW_TOKENS, eos_token_id=None, pad_token_id=0
     )
 
@@ -38,9 +39,9 @@ def test_prefill_logits_and_greedy_match_transformers(tiny_checkpoint, tied: boo
             our_logits = ours(torch.tensor(prompt), torch.arange(len(prompt)))
             torch.testing.assert_close(our_logits, ref_logits, atol=ATOL, rtol=RTOL)
 
-            ref_out = reference.generate(
-                ids, attention_mask=torch.ones_like(ids), generation_config=gen_cfg
-            )[0, len(prompt) :].tolist()
+            ref_out = reference.generate(ids, attention_mask=torch.ones_like(ids))[
+                0, len(prompt) :
+            ].tolist()
         result = engine.generate_greedy(prompt, NEW_TOKENS)
         assert result.token_ids == ref_out
         assert result.finish_reason == "length"

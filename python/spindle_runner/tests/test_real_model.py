@@ -38,16 +38,16 @@ def test_greedy_matches_transformers(served) -> None:
     path = download_checkpoint(cfg.model_id, cfg.model_revision)
     reference = AutoModelForCausalLM.from_pretrained(path, dtype=torch.float32).eval()
     eos = sorted(served.provider.eos_token_ids)
-    gen_cfg = GenerationConfig(
+    # Replace (not merge with) the checkpoint's generation_config.json: it sets
+    # repetition_penalty=1.1, which transformers applies even with do_sample=False.
+    reference.generation_config = GenerationConfig(
         do_sample=False, max_new_tokens=24, eos_token_id=eos, pad_token_id=eos[0]
     )
     for messages in PROMPTS:
         ids = served.tokenizer.encode_chat(messages)
         t = torch.tensor([ids])
         with torch.inference_mode():
-            ref = reference.generate(
-                t, attention_mask=torch.ones_like(t), generation_config=gen_cfg
-            )
+            ref = reference.generate(t, attention_mask=torch.ones_like(t))
         assert served.provider.generate_greedy(ids, 24).token_ids == ref[0, len(ids) :].tolist()
 
 
