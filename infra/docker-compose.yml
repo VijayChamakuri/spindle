@@ -17,8 +17,16 @@ services:
     ports:
       - "127.0.0.1:${PROMETHEUS_PORT:-9092}:9090"
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/prometheus.yml:/etc/prometheus/spindle.yml:ro
       - prometheus-data:/prometheus
+    environment:
+      SPINDLE_GATEWAY_PORT: ${SPINDLE_GATEWAY_PORT:-8801}
+      SPINDLE_RUNNER_PORT: ${SPINDLE_RUNNER_PORT:-8802}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        sed -e "s/SPINDLE_GATEWAY_PORT/$${SPINDLE_GATEWAY_PORT}/g"             -e "s/SPINDLE_RUNNER_PORT/$${SPINDLE_RUNNER_PORT}/g"             /etc/prometheus/spindle.yml > /tmp/spindle-prometheus.yml
+        exec /bin/prometheus --config.file=/tmp/spindle-prometheus.yml --storage.tsdb.path=/prometheus
     extra_hosts:
       # Docker Desktop resolves this name already; the mapping makes Linux hosts work too.
       - "host.docker.internal:host-gateway"
@@ -30,6 +38,11 @@ services:
       - "127.0.0.1:${GRAFANA_PORT:-3400}:3000"
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/spindle-dashboards:ro
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     depends_on:
       - prometheus
 
