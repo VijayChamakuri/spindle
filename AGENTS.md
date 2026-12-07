@@ -41,7 +41,7 @@ Stack:
 
 Rust to Python boundary: OPEN, decided in an ADR at M4 (see ADR 0001).
 Repo layout: Cargo.toml (workspace); crates/spindle-core (scheduler, KV block manager, radix cache); crates/spindle-server (axum gateway, SSE, metrics); python/spindle_runner (model runner, Triton kernels, uv project); bench/ (load generator, traces, baseline runners); results/ (raw JSON); infra/docker-compose.yml; docs/adr/, docs/design/; .github/workflows/ci.yml.
-Local ports (this Mac runs other projects; never bind default ports): gateway 8801, model-runner worker 8802, Prometheus 9092, Grafana 3400; compose project name spindle; all bound to 127.0.0.1; each overridable from .env.
+Local ports (this Mac runs other projects; never bind default ports): gateway 8801, model-runner worker 8802, HF baseline (bench only) 8803, Prometheus 9092, Grafana 3400; compose project name spindle; all bound to 127.0.0.1; each overridable from .env.
 
 ## 3. Quality bar
 - Property tests (proptest) and loom concurrency tests on the allocator: no double free, no block overlap, preemption preserves outputs.
@@ -56,24 +56,28 @@ Local ports (this Mac runs other projects; never bind default ports): gateway 88
 ## 4. Current state
 (Updated by every PR.)
 
-M0 (foundation) and M1 (Python reference engine) are merged (PR #1, PR #2). M2 (continuous batching scheduler and block-based KV allocator, Python prototype) is on branch m2-batching-kv, in PR #3 awaiting the author's review.
+M0 (foundation), M1 (Python reference engine) and M2 (continuous batching and
+block KV) are merged. M3 adds runner SSE streaming, Prometheus metrics, an HTTP
+load generator, a serial Hugging Face baseline server, and generated benchmark
+tables. The runner serves HTTP on 127.0.0.1:8802 and the benchmark-only HF server
+on 127.0.0.1:8803. The Rust gateway exposes health and metrics, including its
+build commit SHA. It starts forwarding in M4.
 
-Already in place from M0 and M1: Cargo workspace and the Rust gateway stub (/healthz, /metrics; it accepts SPINDLE_PROVIDERS fake or local but does not forward to the runner); compose (Prometheus, Grafana); CI with SHA-pinned actions; our own Qwen2 forward pass and strict safetensors loader; the contiguous single-request KVCache and GreedyEngine (kept as the reference); the tokenizer adapter; the OpenAI-style runner server on 127.0.0.1:8802; bench/golden.py with 20 frozen prompts; ADRs 0001 to 0003.
+The Python engine retains FIFO admission, lazy block allocation and the
+gather-and-pad PyTorch forward pass. Cancelling a caller future or disconnecting
+a stream frees its blocks at a scheduler boundary. The allocator keeps a bounded
+history of recent frees. Streaming and stop matching use incremental UTF-8
+decoding for the fake and Qwen byte-level tokenizers.
 
-What M2 added (python/spindle_runner unless noted):
-- Test fixture: tiny checkpoints now randomize every parameter (norm weights 1 + N(0, 0.2), biases N(0, 0.2)), so loader mapping swaps are caught; verified by mutation (attn/mlp norm swap and k/v bias swap both fail the parity tests).
-- kv_blocks.py: BlockAllocator (free list, per-request block tables, lazy block take, typed errors for double free, unknown request, duplicate id and exhaustion; stats with ADR 0002 kv_waste and a contiguous baseline), PagedKVPool (per-layer K and V, (num_blocks, kv_heads, block_size, head_dim)) and PagedBatchView (gather-and-pad attention over block tables, plain PyTorch).
-- attention.py: one AttentionCache interface (attend, advance) implemented by M1's KVCache (unchanged numerics) and the paged view; the model's forward takes either.
-- scheduler.py: bounded FIFO queue, max batch, worst-case block reservation with lazy physical allocation (no preemption needed), per-request prefill then one batched decode per step, eos/length/stop checks, same-step frees, cancel for waiting and running requests.
-- batched_engine.py: BatchedEngine (one loop thread, futures per request, thread-safe inbox), PagedModelRunner, FakeStepRunner. server.py submits to it; a full queue returns 429 (rate_limit_error, code queue_full).
-- Config: SPINDLE_KV_BLOCK_SIZE (16), SPINDLE_KV_NUM_BLOCKS (1024), SPINDLE_MAX_BATCH_SIZE (8), SPINDLE_MAX_QUEUE (64).
-- bench/golden.py --batched; bench/throughput_m2.py with the frozen trace bench/prompts/throughput_v1.jsonl (32 prompts); bench/_common.py; ADR 0004.
+The golden checks and M2 in-process throughput results live in results/m1/
+and results/m2/. The M3 sweep uses the same frozen throughput trace over
+localhost SSE. BENCHMARKS.md is generated from the JSON and links each row to
+the command and raw samples.
 
-Measured results (Mac CPU, Apple M2, 8 GB, float32, Qwen/Qwen2.5-0.5B-Instruct at 7ae557604adf67be50417f59c2c2f167def9a775):
-- Correctness: 20 of 20 golden prompts match Hugging Face generate one at a time (results/m1/golden-mac-cpu.json) and batched with max batch 8 (results/m2/golden-batched-mac-cpu.json), 861 tokens compared each.
-- Throughput, medians of 3 runs, vs serial HF generate at 22.97 tokens/s (results/m2/throughput-mac-cpu-hf-generate.json): Spindle 20.28 tokens/s at concurrency 1 (0.88x, a loss), 30.19 at 4 (1.31x), 44.05 at 8 (1.92x; one of three runs was slow, min 0.92x), 49.72 at 16 (2.16x) (results/m2/throughput-mac-cpu-spindle.json). Mean KV waste 8.2% to 8.9% for the block pool vs 26.1% to 29.5% for M1's contiguous reservation on the same requests.
-
-Still missing: chunked prefill, prefix caching, preemption and swap, and cancel on client disconnect (M6); SSE streaming, Python-side Prometheus metrics, the HTTP load generator and latency numbers (M3); the Rust port of allocator and scheduler with proptest and loom, and the Rust to Python boundary decision (M4); a paged-attention kernel (M5; M2 gathers and pads in plain PyTorch); sampling beyond greedy; tool calling. The Rust gateway is still the M0 stub. SPINDLE_WORKER_PORT stays reserved for the M4 boundary decision.
+Still planned: the Rust allocator and scheduler, gateway forwarding and Grafana
+dashboard (M4), Triton paged attention (M5), prefix caching, chunked prefill,
+preemption and swap (M6), sampling and constrained decoding (M7), and tool
+calling (M8). SPINDLE_WORKER_PORT stays reserved for the M4 boundary decision.
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.
