@@ -3,30 +3,33 @@
 Endpoints: ``POST /v1/chat/completions`` (non-streaming, greedy only), ``GET /v1/models``
 and ``GET /healthz``.
 
-One request is decoded at a time: generation runs in a worker thread behind a single
-lock, so concurrent requests queue. Continuous batching arrives in M2.
+Requests are submitted to the continuous-batching engine (``BatchedEngine``): its loop
+thread admits them FIFO into a batch of at most ``SPINDLE_MAX_BATCH_SIZE`` and decodes the
+whole batch one step at a time. Each handler awaits its own future. When more than
+``SPINDLE_MAX_QUEUE`` requests are waiting, the server answers 429.
 
 Prompt and completion text are never logged; logs carry ids, token counts and timings.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from spindle_runner import __version__
 from spindle_runner.config import RunnerConfig, load_config
 from spindle_runner.runtime import ServedModel, build_served_model
+from spindle_runner.scheduler import QueueFullError, RequestTooLargeError
 from spindle_runner.tokenizer import ChatMessage
 
 log = logging.getLogger("spindle_runner.server")
@@ -167,9 +170,13 @@ def _first_stop(text: str, stop: Sequence[str]) -> int | None:
 
 
 def create_app(served: ServedModel) -> FastAPI:
-    app = FastAPI(title="spindle-runner", version=__version__)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        served.engine.stop()
+
+    app = FastAPI(title="spindle-runner", version=__version__, lifespan=lifespan)
     app.state.served = served
-    generate_lock = threading.Lock()
     created = int(time.time())
 
     @app.exception_handler(APIError)
@@ -224,17 +231,15 @@ def create_app(served: ServedModel) -> FastAPI:
             return _first_stop(served.tokenizer.decode(ids), req.stop) is not None
 
         request_id = f"chatcmpl-{uuid.uuid4().hex}"
-
-        def run() -> tuple[Any, float, float]:
-            queued = time.perf_counter()
-            with generate_lock:
-                started = time.perf_counter()
-                result = served.provider.generate_greedy(
-                    prompt_ids, max_new, should_stop if req.stop else None
-                )
-            return result, started - queued, time.perf_counter() - started
-
-        result, wait_s, gen_s = await run_in_threadpool(run)
+        started = time.perf_counter()
+        try:
+            future = served.engine.submit(prompt_ids, max_new, should_stop if req.stop else None)
+            result = await asyncio.wrap_future(future)
+        except QueueFullError as err:
+            raise APIError(429, str(err), type_="rate_limit_error", code="queue_full") from err
+        except RequestTooLargeError as err:
+            raise _bad("max_tokens", str(err)) from err
+        duration_s = time.perf_counter() - started
 
         text = served.tokenizer.decode(result.token_ids)
         cut = _first_stop(text, req.stop) if req.stop else None
@@ -248,13 +253,12 @@ def create_app(served: ServedModel) -> FastAPI:
         }
         log.info(
             "chat_completion id=%s prompt_tokens=%d completion_tokens=%d finish=%s "
-            "queue_ms=%.1f generate_ms=%.1f",
+            "duration_ms=%.1f",
             request_id,
             usage["prompt_tokens"],
             usage["completion_tokens"],
             result.finish_reason,
-            wait_s * 1000,
-            gen_s * 1000,
+            duration_s * 1000,
         )
         return JSONResponse(
             {
