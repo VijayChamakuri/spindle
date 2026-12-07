@@ -381,6 +381,7 @@ class Run:
         for path in self.out.glob("*.json"):
             data = read(path)
             write(path, {**data, **self.version})
+        self.env["COPYFILE_DISABLE"] = "1"
         result = self.process(
             "archive",
             [
