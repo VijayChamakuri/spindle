@@ -1,0 +1,256 @@
+"""Batched engine: a block KV pool, the scheduler and one engine-loop thread.
+
+Callers :meth:`BatchedEngine.submit` a prompt and get a ``concurrent.futures.Future``
+that resolves to a :class:`~spindle_runner.providers.GenerationResult`. Submissions and
+cancellations go through a thread-safe inbox; the loop thread drains it between steps
+and is the only thread that touches the scheduler, the allocator and the model.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+import queue
+import threading
+from collections.abc import Sequence
+from concurrent.futures import Future
+from dataclasses import dataclass
+
+import torch
+
+from spindle_runner.kv_blocks import BlockAllocator, PagedBatchView, PagedKVPool, Segment
+from spindle_runner.model.qwen2 import Qwen2Model
+from spindle_runner.providers import GenerationResult, StopCheck
+from spindle_runner.scheduler import Request, Scheduler, StepRunner, StepStats
+
+log = logging.getLogger(__name__)
+
+FAKE_VOCAB = 256
+
+
+class RequestCancelledError(RuntimeError):
+    """The request was cancelled (or dropped after an engine failure) before finishing."""
+
+
+class FakeStepRunner:
+    """Deterministic runner matching ``FakeModelProvider``: next = (last + 1) mod 256."""
+
+    def prefill(self, request: Request) -> int:
+        return (request.prompt_ids[-1] + 1) % FAKE_VOCAB
+
+    def decode(self, requests: Sequence[Request]) -> list[int]:
+        return [(r.output[-1] + 1) % FAKE_VOCAB for r in requests]
+
+
+class PagedModelRunner:
+    """Runs Spindle's Qwen2 model with KV read and written through block tables."""
+
+    def __init__(self, model: Qwen2Model, pool: PagedKVPool) -> None:
+        self.model = model
+        self.pool = pool
+        self.device = model.embed.weight.device
+
+    @torch.inference_mode()
+    def prefill(self, request: Request) -> int:
+        n = len(request.prompt_ids)
+        view = PagedBatchView(self.pool, [Segment(request.request_id, 0, n)])
+        ids = torch.tensor(request.prompt_ids, dtype=torch.long, device=self.device)
+        logits = self.model(ids, torch.arange(n, device=self.device), cache=view, last_only=True)
+        return int(torch.argmax(logits[-1]).item())
+
+    @torch.inference_mode()
+    def decode(self, requests: Sequence[Request]) -> list[int]:
+        alloc = self.pool.allocator
+        starts = [alloc.num_tokens(r.request_id) - 1 for r in requests]
+        view = PagedBatchView(
+            self.pool, [Segment(r.request_id, s, 1) for r, s in zip(requests, starts, strict=True)]
+        )
+        ids = torch.tensor([r.output[-1] for r in requests], dtype=torch.long, device=self.device)
+        positions = torch.tensor(starts, dtype=torch.long, device=self.device)
+        logits = self.model(ids, positions, cache=view)
+        return torch.argmax(logits, dim=-1).tolist()
+
+
+@dataclass
+class _Submit:
+    request: Request
+    future: Future[GenerationResult]
+
+
+@dataclass
+class _Cancel:
+    request_id: int
+
+
+_STOP = object()
+
+
+class BatchedEngine:
+    """Continuous-batching engine; also usable as a ``ModelProvider``."""
+
+    def __init__(self, scheduler: Scheduler, max_context: int, record_stats: bool = False) -> None:
+        self.scheduler = scheduler
+        self.max_context = max_context
+        self.record_stats = record_stats
+        self.step_stats: list[StepStats] = []
+        self._ids = itertools.count()
+        self._inbox: queue.SimpleQueue[object] = queue.SimpleQueue()
+        self._futures: dict[int, Future[GenerationResult]] = {}
+        self._thread: threading.Thread | None = None
+        self._start_lock = threading.Lock()
+
+    @property
+    def eos_token_ids(self) -> frozenset[int]:
+        return self.scheduler.eos_token_ids
+
+    # -- public API (any thread) -------------------------------------------------------
+
+    def submit(
+        self,
+        prompt_token_ids: list[int],
+        max_new_tokens: int,
+        should_stop: StopCheck | None = None,
+    ) -> Future[GenerationResult]:
+        """Queue a request. The future fails with QueueFullError or RequestTooLargeError
+        if the scheduler rejects it."""
+        return self.submit_with_id(prompt_token_ids, max_new_tokens, should_stop)[1]
+
+    def submit_with_id(
+        self,
+        prompt_token_ids: list[int],
+        max_new_tokens: int,
+        should_stop: StopCheck | None = None,
+    ) -> tuple[int, Future[GenerationResult]]:
+        """Like :meth:`submit`, also returning the request id for :meth:`cancel`."""
+        future: Future[GenerationResult] = Future()
+        request_id = next(self._ids)
+        if max_new_tokens == 0:
+            future.set_result(GenerationResult([], "length"))
+            return request_id, future
+        if len(prompt_token_ids) + max_new_tokens > self.max_context:
+            raise ValueError(
+                f"prompt ({len(prompt_token_ids)} tokens) plus max_new_tokens "
+                f"({max_new_tokens}) exceeds the model context of {self.max_context}"
+            )
+        request = Request(request_id, list(prompt_token_ids), max_new_tokens, should_stop)
+        self._ensure_started()
+        self._inbox.put(_Submit(request, future))
+        return request_id, future
+
+    def cancel(self, request_id: int) -> None:
+        self._inbox.put(_Cancel(request_id))
+
+    def generate_greedy(
+        self,
+        prompt_token_ids: list[int],
+        max_new_tokens: int,
+        should_stop: StopCheck | None = None,
+    ) -> GenerationResult:
+        return self.submit(prompt_token_ids, max_new_tokens, should_stop).result()
+
+    def stop(self, timeout: float | None = 10.0) -> None:
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            self._inbox.put(_STOP)
+            thread.join(timeout)
+
+    # -- loop thread -------------------------------------------------------------------
+
+    def _ensure_started(self) -> None:
+        with self._start_lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(
+                    target=self._loop, name="spindle-engine", daemon=True
+                )
+                self._thread.start()
+
+    def _loop(self) -> None:
+        while True:
+            block = not self.scheduler.has_work()
+            if not self._drain(block):
+                self._fail_all(RequestCancelledError("engine stopped"))
+                return
+            if not self.scheduler.has_work():
+                continue
+            try:
+                finished = self.scheduler.step()
+            except Exception as err:  # noqa: BLE001 - report to every caller, keep serving
+                log.exception("engine step failed; dropping in-flight requests")
+                self._fail_all(err)
+                continue
+            if self.record_stats and self.scheduler.last_stats is not None:
+                self.step_stats.append(self.scheduler.last_stats)
+            for r in finished:
+                fut = self._futures.pop(r.request_id)
+                assert r.finish_reason is not None
+                fut.set_result(GenerationResult(list(r.output), r.finish_reason))
+
+    def _drain(self, block: bool) -> bool:
+        """Apply queued commands; return False when asked to stop."""
+        try:
+            item = self._inbox.get() if block else self._inbox.get_nowait()
+        except queue.Empty:
+            return True
+        while True:
+            if item is _STOP:
+                return False
+            self._apply(item)
+            try:
+                item = self._inbox.get_nowait()
+            except queue.Empty:
+                return True
+
+    def _apply(self, item: object) -> None:
+        if isinstance(item, _Submit):
+            try:
+                self.scheduler.submit(item.request)
+            except Exception as err:  # noqa: BLE001 - rejection goes to the caller
+                item.future.set_exception(err)
+                return
+            self._futures[item.request.request_id] = item.future
+        elif isinstance(item, _Cancel):
+            if self.scheduler.cancel(item.request_id) is not None:
+                fut = self._futures.pop(item.request_id)
+                fut.set_exception(RequestCancelledError(f"request {item.request_id} cancelled"))
+
+    def _fail_all(self, err: BaseException) -> None:
+        for r in self.scheduler.abort_all():
+            fut = self._futures.pop(r.request_id, None)
+            if fut is not None and not fut.done():
+                fut.set_exception(err)
+
+
+def build_fake_engine(
+    max_batch_size: int, max_queue: int, kv_block_size: int, kv_num_blocks: int, max_context: int
+) -> BatchedEngine:
+    allocator = BlockAllocator(kv_num_blocks, kv_block_size)
+    scheduler = Scheduler(allocator, FakeStepRunner(), frozenset(), max_batch_size, max_queue)
+    return BatchedEngine(scheduler, max_context)
+
+
+def build_paged_engine(
+    model: Qwen2Model,
+    eos_token_ids: frozenset[int],
+    max_batch_size: int,
+    max_queue: int,
+    kv_block_size: int,
+    kv_num_blocks: int,
+    record_stats: bool = False,
+) -> BatchedEngine:
+    cfg = model.cfg
+    weight = model.embed.weight
+    bytes_per_slot = PagedKVPool.bytes_per_slot(
+        cfg.num_hidden_layers, cfg.num_key_value_heads, cfg.head_dim, weight.dtype
+    )
+    allocator = BlockAllocator(kv_num_blocks, kv_block_size, bytes_per_slot)
+    pool = PagedKVPool(
+        allocator,
+        cfg.num_hidden_layers,
+        cfg.num_key_value_heads,
+        cfg.head_dim,
+        weight.dtype,
+        weight.device,
+    )
+    runner: StepRunner = PagedModelRunner(model, pool)
+    scheduler = Scheduler(allocator, runner, eos_token_ids, max_batch_size, max_queue)
+    return BatchedEngine(scheduler, cfg.max_position_embeddings, record_stats)
