@@ -4,159 +4,123 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M3 (HTTP streaming and latency).** The Python runner serves greedy chat completions
-as JSON or server-sent events. Its continuous-batching scheduler feeds Spindle's PyTorch
-Qwen2 forward pass from a paged KV pool. The runner exposes Prometheus metrics, and
-the HTTP benchmark compares it with serial Hugging Face `generate`. The project
-blueprint and milestone plan live in [AGENTS.md](AGENTS.md).
+**M4 (Rust scheduling and a separate model worker).** The Rust gateway serves
+greedy chat completions as JSON or server-sent events and owns admission,
+cancellation, scheduling, and KV block tables. The Python worker keeps
+tokenization, incremental decoding, stop matching, and the PyTorch Qwen2 forward
+pass. The standalone Python runner still serves its direct API. See
+[AGENTS.md](AGENTS.md) and [ADR 0006](docs/adr/0006-m4-rust-scheduler-worker.md).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph current["Implemented through M3"]
-        client["OpenAI client"]
-        bench["HTTP load generator"]
-        gw["Rust gateway stub<br/>health and metrics"]
-        http["Python HTTP runner<br/>JSON and SSE"]
-        tok["Chat tokenizer"]
-        sched["Python continuous-batching scheduler"]
-        kv["Block KV pool"]
-        model["PyTorch Qwen2<br/>gather-and-pad attention"]
-        prom["Prometheus"]
-        hf["Hugging Face serial baseline"]
-        client --> http
-        bench --> http
-        bench --> hf
-        http --> tok --> sched
-        sched --> kv
-        sched --> model
-        kv --> model
-        model --> http
-        prom --> gw
-        prom --> http
+    client["OpenAI client"] --> gateway
+    bench["HTTP load generator"] --> gateway
+    bench --> standalone["Standalone Python runner"]
+    bench --> hf["Serial Hugging Face baseline"]
+
+    subgraph rust["Rust gateway · 127.0.0.1:8801"]
+        gateway["Chat API and SSE"] --> scheduler["FIFO continuous batching"]
+        scheduler --> allocator["KV block allocator"]
     end
-    subgraph upcoming["Planned"]
-        forward["Gateway forwarding (M4)"]
-        rust["Rust scheduler and allocator (M4)"]
-        triton["Triton paged attention (M5)"]
-        forward --> rust
+
+    subgraph python["Python worker · 127.0.0.1:8802"]
+        tokenizer["Chat template and tokenizer"]
+        forward["PyTorch Qwen2 forward"] --> tensors["Paged KV tensors"]
+        forward --> decode["Detokenization and stop matching"]
     end
-    gw -.-> forward
-    model -.-> triton
+
+    gateway -->|"prepare · HTTP JSON"| tokenizer
+    tokenizer -->|"prompt token ids"| gateway
+    scheduler -->|"step · inputs and block tables"| forward
+    decode -->|"token ids and text deltas"| gateway
+    prom["Prometheus"] -->|"scrape"| gateway
+    prom -->|"scrape"| python
+    grafana["Grafana"] -->|"query"| prom
 ```
 
 ## Run it on a Mac
 
-Prerequisites: Rust via the official rustup installer, [uv](https://docs.astral.sh/uv/), and Docker. The pinned Rust toolchain installs itself from `rust-toolchain.toml` on first use.
-
-Checks:
+Install Rust with rustup and install [uv](https://docs.astral.sh/uv/). Use Docker
+Desktop for the observability stack. Run the following checks from the repository
+root.
 
 ```sh
-cd ~/spindle
-rustc --version
-uv --version
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cd ~/spindle/python/spindle_runner
-uv sync --locked
-uv run ruff check .
-uv run pytest -q
+RUSTFLAGS='--cfg loom' cargo test -p spindle-core --locked --test loom
+cargo bench --workspace --locked --no-run
+uv run --project python/spindle_runner ruff check .
+uv run --project python/spindle_runner ruff format --check .
+uv run --project python/spindle_runner pytest -q -c python/spindle_runner/pyproject.toml
 ```
 
-Gateway (run the server in one tab, curl from another, stop it with Ctrl+C):
+Start the fake worker in one terminal and leave it running.
 
 ```sh
-cd ~/spindle
-cargo run -p spindle-server
-curl -s http://127.0.0.1:8801/healthz
-curl -s http://127.0.0.1:8801/metrics
+SPINDLE_RUNNER_MODE=worker uv run --project python/spindle_runner python -m spindle_runner.server
 ```
 
-A bad setting fails fast and names the variable:
+Start the gateway in a second terminal.
 
 ```sh
-SPINDLE_GATEWAY_PORT=abc cargo run -p spindle-server
+cargo run --release -p spindle-server
 ```
 
-Model runner tests, including the two that need the real model (the first run downloads it, see [Models](#models)):
+Stream a chat response and inspect the gateway's metrics in a third terminal.
 
 ```sh
-cd ~/spindle/python/spindle_runner
-uv run pytest -q -m real_model
+curl -fsS -N http://127.0.0.1:8801/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"spindle-fake","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true},"max_tokens":4}'
+curl -fsS http://127.0.0.1:8801/v1/models
+curl -fsS http://127.0.0.1:8801/metrics
 ```
 
-Model runner server with the real model (first start downloads the weights; stop it with Ctrl+C):
+The fake provider is deterministic and needs no weights. Set
+`SPINDLE_PROVIDERS=local` on the worker to serve the pinned Qwen checkpoint,
+then use `Qwen/Qwen2.5-0.5B-Instruct` as the API model name. After starting
+the local worker and the gateway, check its greedy token IDs against the
+frozen Hugging Face reference.
 
 ```sh
-cd ~/spindle
-SPINDLE_PROVIDERS=local uv run --project python/spindle_runner spindle-runner-serve
+uv run --project python/spindle_runner python bench/golden.py --gateway
 ```
 
-From a second tab:
+The default `SPINDLE_RUNNER_MODE=standalone` runs the Python scheduler and chat
+API directly on port 8802. Stop worker mode before starting standalone mode on
+that port. To apply the settings in your local `.env`, export them in each server
+terminal.
 
 ```sh
-curl -s http://127.0.0.1:8802/v1/models
-curl -s http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"What is the capital of France?"}],"max_tokens":32}'
+set -a
+source .env
+set +a
 ```
 
-Without `SPINDLE_PROVIDERS=local` the server runs the deterministic fake model (`spindle-fake`), which needs no download. The runner supports greedy decoding with one choice.
+### Observability
 
-Several requests at once (the runner batches them; send from a second tab while the server runs). Each `&` line starts a request in the background and `wait` returns when all three are done:
-
-```sh
-curl -s http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"Name a primary colour."}],"max_tokens":16}' &
-curl -s http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"What is 2 + 2?"}],"max_tokens":16}' &
-curl -s http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"Say hello in French."}],"max_tokens":16}' &
-wait
-```
-
-Batching limits come from `.env` (see [.env.example](.env.example)): `SPINDLE_MAX_BATCH_SIZE` (default 8), `SPINDLE_MAX_QUEUE` (default 64; beyond it the server answers 429), `SPINDLE_KV_BLOCK_SIZE` (16) and `SPINDLE_KV_NUM_BLOCKS` (1024).
-
-Golden correctness checks against Hugging Face `generate` (float32, CPU), one at a time (writes `results/m1/`) and batched (writes `results/m2/`):
-
-```sh
-cd ~/spindle
-uv run --project python/spindle_runner python bench/golden.py
-uv run --project python/spindle_runner python bench/golden.py --batched
-```
-
-M2 throughput benchmark (each takes several minutes on an 8 GB M2; run HF first and commit its result before running Spindle, see [bench/README.md](bench/README.md)):
-
-```sh
-uv run --project python/spindle_runner python bench/throughput_m2.py --engine hf
-uv run --project python/spindle_runner python bench/throughput_m2.py --engine spindle
-```
-
-### Try streaming and metrics with the fake provider
-
-Start the runner from the repository root in one terminal.
-
-```sh
-SPINDLE_PROVIDERS=fake uv run --project python/spindle_runner spindle-runner-serve
-```
-
-From a second terminal, stream a response with usage and inspect the runner's metrics.
-
-```sh
-curl -fsS -N http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"spindle-fake","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true},"max_tokens":4}'
-curl -fsS http://127.0.0.1:8802/metrics | grep '^spindle_runner_'
-uv run --project python/spindle_runner python bench/loadgen.py --url http://127.0.0.1:8802/v1/chat/completions --model spindle-fake --concurrency 4
-```
-
-To check the scrape, keep the runner up and start Prometheus and Grafana. Allow
-one scrape interval, then inspect the `spindle-runner` target for `health: up`.
-Add `--env-file .env` after `docker compose` if you changed the compose port defaults.
+With the gateway and worker running, start the Compose stack and send a few chat
+requests. Prometheus scrapes both processes. Grafana serves the provisioned
+[Spindle gateway dashboard](http://127.0.0.1:3400/d/spindle/spindle-gateway)
+with request, latency, batch, worker timing, and KV panels.
 
 ```sh
 docker compose -f infra/docker-compose.yml up -d
 curl -fsS http://127.0.0.1:9092/api/v1/targets
+```
+
+Add `--env-file .env` after `docker compose` to use local port overrides.
+Stop the gateway and worker with Ctrl+C when finished.
+
+```sh
 docker compose -f infra/docker-compose.yml down
 ```
 
-The benchmark driver runs the pinned local model and the Hugging Face baseline
-sequentially. See [bench/README.md](bench/README.md).
+The M4 driver runs the gateway with the worker, the standalone runner, and
+serial Hugging Face `generate` one at a time. The measurement rules and exact
+commands are in [BENCHMARKS.md](BENCHMARKS.md) and
+[ADR 0006](docs/adr/0006-m4-rust-scheduler-worker.md).
 
 ## Models
 
@@ -173,17 +137,17 @@ All ports bind to 127.0.0.1 and can be overridden from `.env` (see [.env.example
 | Service | Port | Variable |
 | --- | --- | --- |
 | Gateway | 8801 | `SPINDLE_GATEWAY_PORT` |
-| Model runner, OpenAI-style API | 8802 | `SPINDLE_RUNNER_PORT` |
+| Python runner, worker or standalone | 8802 | `SPINDLE_RUNNER_PORT` |
 | Hugging Face baseline, benchmark only | 8803 | `SPINDLE_HF_BASELINE_PORT` |
 | Prometheus | 9092 | `PROMETHEUS_PORT` |
 | Grafana | 3400 | `GRAFANA_PORT` |
 
 ## Results
 
-The generated benchmark report includes greedy parity checks, the in-process
-throughput baseline, and the Mac HTTP comparison with throughput, TTFT, inter-token
-latency and end-to-end latency. Each table links to the result JSON and exact
-reproduction command. [BENCHMARKS.md](BENCHMARKS.md)
+The generated benchmark report includes token parity, the in-process baseline,
+the three-engine Mac HTTP comparison, scheduler overhead, worker round-trip
+latency, and KV waste. Each table links to the result JSON and reproduction
+command. [BENCHMARKS.md](BENCHMARKS.md)
 
 ## How it is built
 
