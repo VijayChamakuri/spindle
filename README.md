@@ -4,35 +4,46 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M2 (continuous batching, block KV).** The Python model runner loads Qwen2.5-0.5B-Instruct with Spindle's own PyTorch forward pass and serves an OpenAI-style `POST /v1/chat/completions` on port 8802. Requests are scheduled by a continuous-batching scheduler (FIFO admission, worst-case block reservation) over a block-based KV allocator, and decoded together one step at a time. Greedy output is checked token for token against Hugging Face `generate`, both one at a time and batched (see [Results](#results)). There is no streaming, Prometheus metrics in Python, prefix caching or preemption yet, and the Rust gateway is still the M0 stub. The full blueprint, quality bar and milestone plan live in [AGENTS.md](AGENTS.md).
+**M3 (HTTP streaming and latency).** The Python runner serves greedy chat completions
+as JSON or server-sent events. Its continuous-batching scheduler feeds Spindle's PyTorch
+Qwen2 forward pass from a paged KV pool. The runner exposes Prometheus metrics, and
+the HTTP benchmark compares it with serial Hugging Face `generate`. The project
+blueprint and milestone plan live in [AGENTS.md](AGENTS.md).
 
 ## Architecture
 
-The planned components and how they connect. The gateway is a stub. The tokenizer adapter, model runner and a greedy-only sampler exist as the M1 Python reference; the scheduler and block KV allocator exist as M2 Python prototypes (the Rust port is M4).
-
 ```mermaid
 flowchart LR
-    client["client: OpenAI SDK<br/>planned"]
-    gw["gw: HTTP gateway<br/>Rust, axum, SSE<br/>stub (M0)"]
-    tok["tok: Tokenizer<br/>plus grammar masks<br/>adapter (M1), grammar planned"]
-    sched["sched: Scheduler<br/>Rust: batching, preemption<br/>Python prototype (M2), no preemption"]
-    kv["kv: KV block manager<br/>Rust: paging, radix cache<br/>Python block allocator (M2), no radix"]
-    run["run: Model runner<br/>PyTorch, CUDA graphs<br/>Python reference (M1)"]
-    kern["kern: Triton kernels<br/>paged attention<br/>planned"]
-    samp["samp: Sampler<br/>logits processors, spec decode<br/>greedy only (M1)"]
-    prom["prom: Prometheus + Grafana<br/>latency, KV usage<br/>planned"]
-    bench["bench: Benchmark harness<br/>traces, JSON results<br/>planned"]
-
-    client --> gw
-    gw --> tok
-    tok --> sched
-    sched -- "alloc / free" --> kv
-    sched -- batch --> run
-    run --> kern
-    run --> samp
-    samp -- "tokens over SSE" --> gw
-    sched --> prom
-    bench -- load --> gw
+    subgraph current["Implemented through M3"]
+        client["OpenAI client"]
+        bench["HTTP load generator"]
+        gw["Rust gateway stub<br/>health and metrics"]
+        http["Python HTTP runner<br/>JSON and SSE"]
+        tok["Chat tokenizer"]
+        sched["Python continuous-batching scheduler"]
+        kv["Block KV pool"]
+        model["PyTorch Qwen2<br/>gather-and-pad attention"]
+        prom["Prometheus"]
+        hf["Hugging Face serial baseline"]
+        client --> http
+        bench --> http
+        bench --> hf
+        http --> tok --> sched
+        sched --> kv
+        sched --> model
+        kv --> model
+        model --> http
+        prom --> gw
+        prom --> http
+    end
+    subgraph upcoming["Planned"]
+        forward["Gateway forwarding (M4)"]
+        rust["Rust scheduler and allocator (M4)"]
+        triton["Triton paged attention (M5)"]
+        forward --> rust
+    end
+    gw -.-> forward
+    model -.-> triton
 ```
 
 ## Run it on a Mac
@@ -90,7 +101,7 @@ curl -s http://127.0.0.1:8802/v1/models
 curl -s http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"What is the capital of France?"}],"max_tokens":32}'
 ```
 
-Without `SPINDLE_PROVIDERS=local` the server runs the deterministic fake model (`spindle-fake`), which needs no download. Only greedy decoding is supported: `temperature` above 0, `top_p` below 1, `n` above 1, `stream: true` and `tools` return 400 naming the parameter.
+Without `SPINDLE_PROVIDERS=local` the server runs the deterministic fake model (`spindle-fake`), which needs no download. The runner supports greedy decoding with one choice.
 
 Several requests at once (the runner batches them; send from a second tab while the server runs). Each `&` line starts a request in the background and `wait` returns when all three are done:
 
@@ -118,13 +129,34 @@ uv run --project python/spindle_runner python bench/throughput_m2.py --engine hf
 uv run --project python/spindle_runner python bench/throughput_m2.py --engine spindle
 ```
 
-Prometheus and Grafana (add `--env-file .env` after `docker compose` if you copied `.env.example` to `.env` to change ports):
+### Try streaming and metrics with the fake provider
+
+Start the runner from the repository root in one terminal.
+
+```sh
+SPINDLE_PROVIDERS=fake uv run --project python/spindle_runner spindle-runner-serve
+```
+
+From a second terminal, stream a response with usage and inspect the runner's metrics.
+
+```sh
+curl -fsS -N http://127.0.0.1:8802/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"spindle-fake","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true},"max_tokens":4}'
+curl -fsS http://127.0.0.1:8802/metrics | grep '^spindle_runner_'
+uv run --project python/spindle_runner python bench/loadgen.py --url http://127.0.0.1:8802/v1/chat/completions --model spindle-fake --concurrency 4
+```
+
+To check the scrape, keep the runner up and start Prometheus and Grafana. Allow
+one scrape interval, then inspect the `spindle-runner` target for `health: up`.
+Add `--env-file .env` after `docker compose` if you changed the compose port defaults.
 
 ```sh
 docker compose -f infra/docker-compose.yml up -d
-curl -s http://127.0.0.1:9092/-/ready
+curl -fsS http://127.0.0.1:9092/api/v1/targets
 docker compose -f infra/docker-compose.yml down
 ```
+
+The benchmark driver runs the pinned local model and the Hugging Face baseline
+sequentially. See [bench/README.md](bench/README.md).
 
 ## Models
 
@@ -141,15 +173,17 @@ All ports bind to 127.0.0.1 and can be overridden from `.env` (see [.env.example
 | Service | Port | Variable |
 | --- | --- | --- |
 | Gateway | 8801 | `SPINDLE_GATEWAY_PORT` |
-| Model runner, OpenAI-style API (M1) | 8802 | `SPINDLE_RUNNER_PORT` |
+| Model runner, OpenAI-style API | 8802 | `SPINDLE_RUNNER_PORT` |
+| Hugging Face baseline, benchmark only | 8803 | `SPINDLE_HF_BASELINE_PORT` |
 | Prometheus | 9092 | `PROMETHEUS_PORT` |
 | Grafana | 3400 | `GRAFANA_PORT` |
 
 ## Results
 
-Correctness: Spindle's greedy output matched Hugging Face `generate` token for token on 20 of 20 frozen prompts (861 tokens compared; float32, Mac CPU), one at a time ([results/m1/golden-mac-cpu.json](results/m1/golden-mac-cpu.json)) and batched ([results/m2/golden-batched-mac-cpu.json](results/m2/golden-batched-mac-cpu.json)).
-
-Throughput (Mac CPU, Apple M2, float32; medians of 3 runs, against serial HF `generate` at 22.97 tokens/s): Spindle loses at concurrency 1 (20.28 tokens/s, 0.88x) and wins at 4 (30.19, 1.31x), 8 (44.05, 1.92x) and 16 (49.72, 2.16x). Sources: [results/m2/throughput-mac-cpu-spindle.json](results/m2/throughput-mac-cpu-spindle.json) and [results/m2/throughput-mac-cpu-hf-generate.json](results/m2/throughput-mac-cpu-hf-generate.json). Latency: no numbers yet. See [BENCHMARKS.md](BENCHMARKS.md); every number is backed by committed raw JSON in [results/](results/README.md) plus the exact command.
+The generated benchmark report includes greedy parity checks, the in-process
+throughput baseline, and the Mac HTTP comparison with throughput, TTFT, inter-token
+latency and end-to-end latency. Each table links to the result JSON and exact
+reproduction command. [BENCHMARKS.md](BENCHMARKS.md)
 
 ## How it is built
 

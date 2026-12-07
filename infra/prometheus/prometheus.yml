@@ -10,3 +10,10 @@ scrape_configs:
       # variables). It must match SPINDLE_GATEWAY_PORT; if you override that
       # in .env, change this line too.
       - targets: ["host.docker.internal:8801"]
+
+  - job_name: spindle-runner
+    metrics_path: /metrics
+    static_configs:
+      # The runner port is fixed here (Prometheus config does not expand env
+      # variables). If you override SPINDLE_RUNNER_PORT, change this line too.
+      - targets: ["host.docker.internal:8802"]

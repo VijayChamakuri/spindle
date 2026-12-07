@@ -1,0 +1,761 @@
+{
+  "schema_version": 1,
+  "benchmark": "http_latency_m3",
+  "engine": "hf_generate",
+  "git_sha": "507ba1878338b363c90e20dc16b057a32c7204a6",
+  "git_dirty": false,
+  "command": "uv run --project python/spindle_runner python bench/latency_m3.py",
+  "started_at": "2026-12-07T21:17:56Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    },
+    "httpx": "0.29.0"
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "trace": "bench/prompts/throughput_v1.jsonl",
+  "concurrency": [
+    1,
+    4,
+    8,
+    16
+  ],
+  "warmup_requests": 4,
+  "runs": 3,
+  "settings": {
+    "max_new_tokens": 64,
+    "max_batch_size": 1,
+    "kv_block_size": null,
+    "kv_num_blocks": null,
+    "decode": "greedy",
+    "port": 8803,
+    "server_argv": [
+      "python",
+      "bench/hf_server.py"
+    ],
+    "server_env": {
+      "HF_HUB_OFFLINE": "1",
+      "TRANSFORMERS_OFFLINE": "1",
+      "SPINDLE_HF_BASELINE_PORT": "8803"
+    }
+  },
+  "notes": "Client-side localhost SSE. HF generate is serial; TTFT includes its queue.",
+  "metrics": {
+    "throughput_c1": {
+      "value": 22.85694341048381,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 22.809152316453872,
+        "median": 22.85694341048381,
+        "max": 22.872129829396854
+      },
+      "samples": [
+        22.85694341048381,
+        22.872129829396854,
+        22.809152316453872
+      ]
+    },
+    "ttft_p50_c1": {
+      "value": 114.16481249034405,
+      "unit": "ms",
+      "spread": {
+        "min": 114.05191698577255,
+        "median": 114.16481249034405,
+        "max": 114.2894999939017
+      },
+      "samples": [
+        114.05191698577255,
+        114.2894999939017,
+        114.16481249034405
+      ]
+    },
+    "ttft_p99_c1": {
+      "value": 320.14017778914433,
+      "unit": "ms",
+      "spread": {
+        "min": 319.3061046220829,
+        "median": 320.14017778914433,
+        "max": 325.1319369894919
+      },
+      "samples": [
+        325.1319369894919,
+        319.3061046220829,
+        320.14017778914433
+      ]
+    },
+    "inter_token_latency_p50_c1": {
+      "value": 41.800979466643184,
+      "unit": "ms",
+      "spread": {
+        "min": 41.753541969228536,
+        "median": 41.800979466643184,
+        "max": 41.82910406962037
+      },
+      "samples": [
+        41.753541969228536,
+        41.800979466643184,
+        41.82910406962037
+      ]
+    },
+    "inter_token_latency_p99_c1": {
+      "value": 48.08462849585339,
+      "unit": "ms",
+      "spread": {
+        "min": 46.93420598865486,
+        "median": 48.08462849585339,
+        "max": 49.06351604382505
+      },
+      "samples": [
+        48.08462849585339,
+        46.93420598865486,
+        49.06351604382505
+      ]
+    },
+    "end_to_end_p50_c1": {
+      "value": 2752.9686875641346,
+      "unit": "ms",
+      "spread": {
+        "min": 2749.688083480578,
+        "median": 2752.9686875641346,
+        "max": 2754.1312919929624
+      },
+      "samples": [
+        2749.688083480578,
+        2752.9686875641346,
+        2754.1312919929624
+      ]
+    },
+    "end_to_end_p99_c1": {
+      "value": 2836.2886790640187,
+      "unit": "ms",
+      "spread": {
+        "min": 2819.6418519096915,
+        "median": 2836.2886790640187,
+        "max": 2875.0555705139413
+      },
+      "samples": [
+        2836.2886790640187,
+        2819.6418519096915,
+        2875.0555705139413
+      ]
+    },
+    "ratio_vs_hf_c1": {
+      "value": 1.0,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9979091213916197,
+        "median": 1.0,
+        "max": 1.0006644116249628
+      },
+      "samples": [
+        1.0,
+        1.0006644116249628,
+        0.9979091213916197
+      ]
+    },
+    "wall_time_c1": {
+      "value": 74.46314974990673,
+      "unit": "s",
+      "spread": {
+        "min": 74.4137084169779,
+        "median": 74.46314974990673,
+        "max": 74.61916937492788
+      },
+      "samples": [
+        74.46314974990673,
+        74.4137084169779,
+        74.61916937492788
+      ]
+    },
+    "throughput_c4": {
+      "value": 22.827245679696485,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 22.824657179551046,
+        "median": 22.827245679696485,
+        "max": 22.828593842481524
+      },
+      "samples": [
+        22.824657179551046,
+        22.827245679696485,
+        22.828593842481524
+      ]
+    },
+    "ttft_p50_c4": {
+      "value": 7704.764812020585,
+      "unit": "ms",
+      "spread": {
+        "min": 7686.559499939904,
+        "median": 7704.764812020585,
+        "max": 7840.32904158812
+      },
+      "samples": [
+        7704.764812020585,
+        7686.559499939904,
+        7840.32904158812
+      ]
+    },
+    "ttft_p99_c4": {
+      "value": 8537.124957762426,
+      "unit": "ms",
+      "spread": {
+        "min": 8533.615604019724,
+        "median": 8537.124957762426,
+        "max": 8549.237331133336
+      },
+      "samples": [
+        8537.124957762426,
+        8533.615604019724,
+        8549.237331133336
+      ]
+    },
+    "inter_token_latency_p50_c4": {
+      "value": 41.852791502606124,
+      "unit": "ms",
+      "spread": {
+        "min": 41.84756247559562,
+        "median": 41.852791502606124,
+        "max": 41.8932915199548
+      },
+      "samples": [
+        41.84756247559562,
+        41.852791502606124,
+        41.8932915199548
+      ]
+    },
+    "inter_token_latency_p99_c4": {
+      "value": 47.61627663508988,
+      "unit": "ms",
+      "spread": {
+        "min": 47.38379139569588,
+        "median": 47.61627663508988,
+        "max": 48.0215732450597
+      },
+      "samples": [
+        48.0215732450597,
+        47.61627663508988,
+        47.38379139569588
+      ]
+    },
+    "end_to_end_p50_c4": {
+      "value": 10012.372646015137,
+      "unit": "ms",
+      "spread": {
+        "min": 9996.257187449373,
+        "median": 10012.372646015137,
+        "max": 10028.983041993342
+      },
+      "samples": [
+        9996.257187449373,
+        10012.372646015137,
+        10028.983041993342
+      ]
+    },
+    "end_to_end_p99_c4": {
+      "value": 11150.956009743968,
+      "unit": "ms",
+      "spread": {
+        "min": 11145.235543685267,
+        "median": 11150.956009743968,
+        "max": 11157.147974221734
+      },
+      "samples": [
+        11150.956009743968,
+        11145.235543685267,
+        11157.147974221734
+      ]
+    },
+    "ratio_vs_hf_c4": {
+      "value": 1.0,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9998866047975407,
+        "median": 1.0,
+        "max": 1.0000590593715928
+      },
+      "samples": [
+        0.9998866047975407,
+        1.0,
+        1.0000590593715928
+      ]
+    },
+    "wall_time_c4": {
+      "value": 74.56002462503966,
+      "unit": "s",
+      "spread": {
+        "min": 74.55562141689006,
+        "median": 74.56002462503966,
+        "max": 74.5684803329641
+      },
+      "samples": [
+        74.5684803329641,
+        74.56002462503966,
+        74.55562141689006
+      ]
+    },
+    "throughput_c8": {
+      "value": 22.77702278352334,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 22.75107473955529,
+        "median": 22.77702278352334,
+        "max": 22.777290705366184
+      },
+      "samples": [
+        22.75107473955529,
+        22.77702278352334,
+        22.777290705366184
+      ]
+    },
+    "ttft_p50_c8": {
+      "value": 16528.734041494317,
+      "unit": "ms",
+      "spread": {
+        "min": 16507.756582985166,
+        "median": 16528.734041494317,
+        "max": 16633.98166699335
+      },
+      "samples": [
+        16528.734041494317,
+        16507.756582985166,
+        16633.98166699335
+      ]
+    },
+    "ttft_p99_c8": {
+      "value": 19125.055558029562,
+      "unit": "ms",
+      "spread": {
+        "min": 19078.44933526707,
+        "median": 19125.055558029562,
+        "max": 19136.501651757862
+      },
+      "samples": [
+        19125.055558029562,
+        19078.44933526707,
+        19136.501651757862
+      ]
+    },
+    "inter_token_latency_p50_c8": {
+      "value": 41.90075001679361,
+      "unit": "ms",
+      "spread": {
+        "min": 41.88572952989489,
+        "median": 41.90075001679361,
+        "max": 41.9046045280993
+      },
+      "samples": [
+        41.90075001679361,
+        41.9046045280993,
+        41.88572952989489
+      ]
+    },
+    "inter_token_latency_p99_c8": {
+      "value": 49.42061727284454,
+      "unit": "ms",
+      "spread": {
+        "min": 47.93876123963855,
+        "median": 49.42061727284454,
+        "max": 49.93719779420642
+      },
+      "samples": [
+        49.93719779420642,
+        47.93876123963855,
+        49.42061727284454
+      ]
+    },
+    "end_to_end_p50_c8": {
+      "value": 18509.21445892891,
+      "unit": "ms",
+      "spread": {
+        "min": 18417.550292040687,
+        "median": 18509.21445892891,
+        "max": 18590.533520502504
+      },
+      "samples": [
+        18590.533520502504,
+        18417.550292040687,
+        18509.21445892891
+      ]
+    },
+    "end_to_end_p99_c8": {
+      "value": 21780.619883252075,
+      "unit": "ms",
+      "spread": {
+        "min": 21700.133258514106,
+        "median": 21780.619883252075,
+        "max": 21797.375964948442
+      },
+      "samples": [
+        21780.619883252075,
+        21700.133258514106,
+        21797.375964948442
+      ]
+    },
+    "ratio_vs_hf_c8": {
+      "value": 1.0,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9988607798211968,
+        "median": 1.0,
+        "max": 1.00001176281226
+      },
+      "samples": [
+        0.9988607798211968,
+        1.0,
+        1.00001176281226
+      ]
+    },
+    "wall_time_c8": {
+      "value": 74.72442804207094,
+      "unit": "s",
+      "spread": {
+        "min": 74.72354908299167,
+        "median": 74.72442804207094,
+        "max": 74.80965270800516
+      },
+      "samples": [
+        74.80965270800516,
+        74.72442804207094,
+        74.72354908299167
+      ]
+    },
+    "throughput_c16": {
+      "value": 22.57339338247361,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 22.399425199164533,
+        "median": 22.57339338247361,
+        "max": 22.592098491510242
+      },
+      "samples": [
+        22.399425199164533,
+        22.57339338247361,
+        22.592098491510242
+      ]
+    },
+    "ttft_p50_c16": {
+      "value": 31111.80085397791,
+      "unit": "ms",
+      "spread": {
+        "min": 31079.496249498334,
+        "median": 31111.80085397791,
+        "max": 31174.244833469857
+      },
+      "samples": [
+        31174.244833469857,
+        31111.80085397791,
+        31079.496249498334
+      ]
+    },
+    "ttft_p99_c16": {
+      "value": 40103.76911497791,
+      "unit": "ms",
+      "spread": {
+        "min": 40079.0017259412,
+        "median": 40103.76911497791,
+        "max": 40795.57917219121
+      },
+      "samples": [
+        40795.57917219121,
+        40103.76911497791,
+        40079.0017259412
+      ]
+    },
+    "inter_token_latency_p50_c16": {
+      "value": 41.99947899905965,
+      "unit": "ms",
+      "spread": {
+        "min": 41.94385401206091,
+        "median": 41.99947899905965,
+        "max": 42.08039597142488
+      },
+      "samples": [
+        41.94385401206091,
+        42.08039597142488,
+        41.99947899905965
+      ]
+    },
+    "inter_token_latency_p99_c16": {
+      "value": 52.0131645235233,
+      "unit": "ms",
+      "spread": {
+        "min": 52.00770827825176,
+        "median": 52.0131645235233,
+        "max": 54.75708174635654
+      },
+      "samples": [
+        54.75708174635654,
+        52.0131645235233,
+        52.00770827825176
+      ]
+    },
+    "end_to_end_p50_c16": {
+      "value": 33810.62202050816,
+      "unit": "ms",
+      "spread": {
+        "min": 33760.430541529786,
+        "median": 33810.62202050816,
+        "max": 34263.9825209626
+      },
+      "samples": [
+        34263.9825209626,
+        33810.62202050816,
+        33760.430541529786
+      ]
+    },
+    "end_to_end_p99_c16": {
+      "value": 42773.619775495026,
+      "unit": "ms",
+      "spread": {
+        "min": 42747.51451522927,
+        "median": 42773.619775495026,
+        "max": 43469.69748898875
+      },
+      "samples": [
+        43469.69748898875,
+        42773.619775495026,
+        42747.51451522927
+      ]
+    },
+    "ratio_vs_hf_c16": {
+      "value": 1.0,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9922932197050998,
+        "median": 1.0,
+        "max": 1.0008286352308535
+      },
+      "samples": [
+        0.9922932197050998,
+        1.0,
+        1.0008286352308535
+      ]
+    },
+    "wall_time_c16": {
+      "value": 75.39849995798431,
+      "unit": "s",
+      "spread": {
+        "min": 75.33607383305207,
+        "median": 75.39849995798431,
+        "max": 75.98409266606905
+      },
+      "samples": [
+        75.98409266606905,
+        75.39849995798431,
+        75.33607383305207
+      ]
+    }
+  },
+  "memory_snapshots": {
+    "1": [
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4393,
+          "pageouts": 8581952,
+          "swapusage": "total = 5120.00M  used = 3819.06M  free = 1300.94M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 3874,
+          "pageouts": 8581961,
+          "swapusage": "total = 5120.00M  used = 3771.00M  free = 1349.00M  (encrypted)"
+        },
+        "wall_s": 74.46314974990673
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 3908,
+          "pageouts": 8581961,
+          "swapusage": "total = 5120.00M  used = 3771.00M  free = 1349.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4117,
+          "pageouts": 8581961,
+          "swapusage": "total = 5120.00M  used = 3747.00M  free = 1373.00M  (encrypted)"
+        },
+        "wall_s": 74.4137084169779
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4087,
+          "pageouts": 8581961,
+          "swapusage": "total = 5120.00M  used = 3747.00M  free = 1373.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 3809,
+          "pageouts": 8581966,
+          "swapusage": "total = 5120.00M  used = 3715.00M  free = 1405.00M  (encrypted)"
+        },
+        "wall_s": 74.61916937492788
+      }
+    ],
+    "4": [
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4047,
+          "pageouts": 8581966,
+          "swapusage": "total = 5120.00M  used = 3715.00M  free = 1405.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 3814,
+          "pageouts": 8581969,
+          "swapusage": "total = 5120.00M  used = 3699.00M  free = 1421.00M  (encrypted)"
+        },
+        "wall_s": 74.5684803329641
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4126,
+          "pageouts": 8581969,
+          "swapusage": "total = 5120.00M  used = 3699.00M  free = 1421.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4289,
+          "pageouts": 8581970,
+          "swapusage": "total = 5120.00M  used = 3683.00M  free = 1437.00M  (encrypted)"
+        },
+        "wall_s": 74.56002462503966
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4253,
+          "pageouts": 8581970,
+          "swapusage": "total = 5120.00M  used = 3683.00M  free = 1437.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4189,
+          "pageouts": 8581973,
+          "swapusage": "total = 5120.00M  used = 3675.00M  free = 1445.00M  (encrypted)"
+        },
+        "wall_s": 74.55562141689006
+      }
+    ],
+    "8": [
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4166,
+          "pageouts": 8581973,
+          "swapusage": "total = 5120.00M  used = 3675.00M  free = 1445.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4004,
+          "pageouts": 8581973,
+          "swapusage": "total = 5120.00M  used = 3635.00M  free = 1485.00M  (encrypted)"
+        },
+        "wall_s": 74.80965270800516
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 3958,
+          "pageouts": 8581973,
+          "swapusage": "total = 5120.00M  used = 3635.00M  free = 1485.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4073,
+          "pageouts": 8581975,
+          "swapusage": "total = 5120.00M  used = 3635.00M  free = 1485.00M  (encrypted)"
+        },
+        "wall_s": 74.72442804207094
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4040,
+          "pageouts": 8581975,
+          "swapusage": "total = 5120.00M  used = 3635.00M  free = 1485.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4066,
+          "pageouts": 8581975,
+          "swapusage": "total = 5120.00M  used = 3635.00M  free = 1485.00M  (encrypted)"
+        },
+        "wall_s": 74.72354908299167
+      }
+    ],
+    "16": [
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 3987,
+          "pageouts": 8581975,
+          "swapusage": "total = 5120.00M  used = 3635.00M  free = 1485.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 3953,
+          "pageouts": 8582013,
+          "swapusage": "total = 5120.00M  used = 3539.00M  free = 1581.00M  (encrypted)"
+        },
+        "wall_s": 75.98409266606905
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 4037,
+          "pageouts": 8582013,
+          "swapusage": "total = 5120.00M  used = 3539.00M  free = 1581.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4003,
+          "pageouts": 8582015,
+          "swapusage": "total = 5120.00M  used = 3539.00M  free = 1581.00M  (encrypted)"
+        },
+        "wall_s": 75.39849995798431
+      },
+      {
+        "before": {
+          "page_size_bytes": 16384,
+          "pages_free": 3952,
+          "pageouts": 8582015,
+          "swapusage": "total = 5120.00M  used = 3539.00M  free = 1581.00M  (encrypted)"
+        },
+        "after": {
+          "page_size_bytes": 16384,
+          "pages_free": 4133,
+          "pageouts": 8582016,
+          "swapusage": "total = 5120.00M  used = 3539.00M  free = 1581.00M  (encrypted)"
+        },
+        "wall_s": 75.33607383305207
+      }
+    ]
+  },
+  "raw_samples_path": "results/m3/latency-mac-cpu-hf-generate-samples.json"
+}

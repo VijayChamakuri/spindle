@@ -97,3 +97,11 @@ async fn unknown_path_returns_openai_style_404() {
     let (_, _, metrics) = get(&app, "/metrics").await;
     assert_eq!(counter(&metrics, "unmatched", "404"), 1, "{metrics}");
 }
+
+#[test]
+fn build_git_sha_is_valid() {
+    let sha = spindle_server::metrics::GIT_SHA;
+    assert!(
+        sha == "unknown" || (sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    );
+}

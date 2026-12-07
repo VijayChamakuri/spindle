@@ -50,6 +50,10 @@ jobs:
         run: uv run ruff format --check .
       - name: pytest
         run: uv run pytest -q
+      - name: Validate generated benchmark tables
+        run: |
+          uv run python ../../scripts/gen_benchmarks.py
+          git diff --exit-code -- ../../BENCHMARKS.md
 
   repo-hygiene:
     runs-on: ubuntu-latest
