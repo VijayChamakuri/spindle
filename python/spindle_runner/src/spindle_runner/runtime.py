@@ -75,6 +75,11 @@ def load_local_model(cfg: RunnerConfig) -> tuple[Qwen2Model, frozenset[int], Tok
     if cfg.device == "mps" and not torch.backends.mps.is_available():
         raise RuntimeError("SPINDLE_DEVICE=mps but the MPS backend is not available")
 
+    if cfg.device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("SPINDLE_DEVICE=cuda but CUDA is unavailable")
+    if cfg.attention == "triton" and cfg.device != "cuda":
+        raise ValueError("SPINDLE_ATTENTION=triton requires SPINDLE_DEVICE=cuda")
+
     log.info("loading checkpoint model=%s revision=%s", cfg.model_id, cfg.model_revision)
     path = download_checkpoint(cfg.model_id, cfg.model_revision)
     model = load_model(path, dtype=dtype, device=cfg.device)
@@ -105,7 +110,14 @@ def build_served_model(cfg: RunnerConfig) -> ServedModel:
     model, eos, tokenizer = load_local_model(cfg)
     engine = GreedyEngine(model, eos)
     batched = build_paged_engine(
-        model, eos, cfg.max_batch_size, cfg.max_queue, cfg.kv_block_size, cfg.kv_num_blocks
+        model,
+        eos,
+        cfg.max_batch_size,
+        cfg.max_queue,
+        cfg.kv_block_size,
+        cfg.kv_num_blocks,
+        attention=cfg.attention,
+        cuda_graphs=cfg.cuda_graphs,
     )
     log.info(
         "model ready device=%s dtype=%s layers=%d kv_blocks=%d block_size=%d max_batch=%d",

@@ -18,6 +18,13 @@ from dataclasses import dataclass
 
 import torch
 
+from spindle_runner.decode import (
+    DecodeGraph,
+    DecodeInputs,
+    TritonDecodeView,
+    decode_bucket,
+    live_tokens,
+)
 from spindle_runner.kv_blocks import BlockAllocator, PagedBatchView, PagedKVPool, Segment
 from spindle_runner.model.qwen2 import Qwen2Model
 from spindle_runner.providers import GenerationResult, StopCheck
@@ -45,10 +52,20 @@ class FakeStepRunner:
 class PagedModelRunner:
     """Runs Spindle's Qwen2 model with KV read and written through block tables."""
 
-    def __init__(self, model: Qwen2Model, pool: PagedKVPool) -> None:
+    def __init__(
+        self,
+        model: Qwen2Model,
+        pool: PagedKVPool,
+        *,
+        attention: str | None = None,
+        cuda_graphs: bool = True,
+    ) -> None:
         self.model = model
         self.pool = pool
         self.device = model.embed.weight.device
+        self.attention = attention or ("triton" if self.device.type == "cuda" else "torch")
+        self.cuda_graphs = cuda_graphs and self.device.type == "cuda"
+        self.graphs: dict[int, DecodeGraph] = {}
 
     def prefill(self, request: Request) -> int:
         return self.prefill_tokens(
@@ -75,6 +92,21 @@ class PagedModelRunner:
 
     @torch.inference_mode()
     def decode_tokens(self, tokens: list[int], segments: list[Segment]) -> list[int]:
+        if self.attention == "triton":
+            count = len(tokens)
+            bucket = decode_bucket(count, self.cuda_graphs)
+            batch = DecodeInputs.from_batch(self.pool, tokens, segments, bucket)
+            if self.cuda_graphs and count <= 32:
+                if bucket not in self.graphs:
+                    static = batch.to(self.device)
+                    static.lengths.zero_()
+                    self.graphs[bucket] = DecodeGraph(
+                        self.model, self.pool, static, self.model.cfg.max_position_embeddings
+                    )
+                return live_tokens(self.graphs[bucket](batch), count)
+            batch = batch.to(self.device)
+            view = TritonDecodeView(self.pool, batch)
+            return self.model(batch.ids, batch.positions, cache=view).argmax(dim=-1).tolist()
         view = PagedBatchView(self.pool, segments)
         ids = torch.tensor(tokens, dtype=torch.long, device=self.device)
         positions = torch.tensor(
@@ -308,6 +340,9 @@ def build_paged_engine(
     kv_block_size: int,
     kv_num_blocks: int,
     record_stats: bool = False,
+    *,
+    attention: str | None = None,
+    cuda_graphs: bool = True,
 ) -> BatchedEngine:
     cfg = model.cfg
     weight = model.embed.weight
@@ -323,6 +358,6 @@ def build_paged_engine(
         weight.dtype,
         weight.device,
     )
-    runner: StepRunner = PagedModelRunner(model, pool)
+    runner: StepRunner = PagedModelRunner(model, pool, attention=attention, cuda_graphs=cuda_graphs)
     scheduler = Scheduler(allocator, runner, eos_token_ids, max_batch_size, max_queue)
     return BatchedEngine(scheduler, cfg.max_position_embeddings, record_stats)
