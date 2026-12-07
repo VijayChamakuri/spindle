@@ -4,16 +4,10 @@ global:
 
 scrape_configs:
   - job_name: spindle-gateway
-    metrics_path: /metrics
     static_configs:
-      # The gateway port is fixed here (Prometheus config does not expand env
-      # variables). It must match SPINDLE_GATEWAY_PORT; if you override that
-      # in .env, change this line too.
-      - targets: ["host.docker.internal:8801"]
+      # Compose substitutes the gateway and runner host ports before startup.
+      - targets: ["host.docker.internal:SPINDLE_GATEWAY_PORT"]
 
   - job_name: spindle-runner
-    metrics_path: /metrics
     static_configs:
-      # The runner port is fixed here (Prometheus config does not expand env
-      # variables). If you override SPINDLE_RUNNER_PORT, change this line too.
-      - targets: ["host.docker.internal:8802"]
+      - targets: ["host.docker.internal:SPINDLE_RUNNER_PORT"]

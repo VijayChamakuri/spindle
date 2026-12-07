@@ -252,14 +252,21 @@ class PagedKVPool:
 
     def __init__(
         self,
-        allocator: BlockAllocator,
+        allocator: BlockAllocator | None,
         num_layers: int,
         num_kv_heads: int,
         head_dim: int,
         dtype: torch.dtype,
         device: torch.device | str,
+        *,
+        dimensions: tuple[int, int] | None = None,
     ) -> None:
-        shape = (allocator.num_blocks, num_kv_heads, allocator.block_size, head_dim)
+        if allocator is not None:
+            dimensions = (allocator.num_blocks, allocator.block_size)
+        if dimensions is None:
+            raise ValueError("the pool requires an allocator or explicit dimensions")
+        self.num_blocks, self.block_size = dimensions
+        shape = (self.num_blocks, num_kv_heads, self.block_size, head_dim)
         self.allocator = allocator
         self.keys = [torch.zeros(shape, dtype=dtype, device=device) for _ in range(num_layers)]
         self.values = [torch.zeros(shape, dtype=dtype, device=device) for _ in range(num_layers)]
@@ -284,6 +291,7 @@ class Segment:
     request_id: RequestId
     start: int
     n: int
+    blocks: Sequence[int] | None = None
 
 
 class PagedBatchView:
@@ -302,16 +310,26 @@ class PagedBatchView:
             raise ValueError("a batch view needs at least one segment")
         alloc = pool.allocator
         dev = pool.device
-        bs = alloc.block_size
+        bs = pool.block_size
         self.pool = pool
         self.batch = len(segments)
 
         write_blocks: list[int] = []
         write_offsets: list[int] = []
+        tables = []
         for seg in segments:
-            blocks, offsets = alloc.slots(seg.request_id, seg.start, seg.n)
-            write_blocks += blocks
-            write_offsets += offsets
+            table = seg.blocks
+            if table is None:
+                assert alloc is not None
+                table = alloc.block_table(seg.request_id)
+                blocks, offsets = alloc.slots(seg.request_id, seg.start, seg.n)
+                write_blocks += blocks
+                write_offsets += offsets
+            else:
+                for pos in range(seg.start, seg.start + seg.n):
+                    write_blocks.append(table[pos // bs])
+                    write_offsets.append(pos % bs)
+            tables.append(list(table[: blocks_needed(seg.start + seg.n, bs)]))
         self.write_blocks = torch.tensor(write_blocks, dtype=torch.long, device=dev)
         self.write_offsets = torch.tensor(write_offsets, dtype=torch.long, device=dev)
 
@@ -319,11 +337,8 @@ class PagedBatchView:
         self.max_len = max(totals)
         self.max_new = max(seg.n for seg in segments)
         max_blocks = blocks_needed(self.max_len, bs)
-        tables = []
-        for seg, total in zip(segments, totals, strict=True):
-            table = alloc.block_table(seg.request_id)[: blocks_needed(total, bs)]
-            tables.append(table + [table[0]] * (max_blocks - len(table)))
-        self.gather = torch.tensor(tables, dtype=torch.long, device=dev)
+        padded = [table + [table[0]] * (max_blocks - len(table)) for table in tables]
+        self.gather = torch.tensor(padded, dtype=torch.long, device=dev)
 
         # Query layout: (batch, max_new) -> flat token index; padding points at token 0.
         q_index = torch.zeros(self.batch, self.max_new, dtype=torch.long)

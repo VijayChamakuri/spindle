@@ -1,12 +1,21 @@
 [package]
 name = "spindle-core"
-description = "Spindle core: scheduler, KV block manager and radix prefix cache (planned)."
+description = "Spindle scheduler and KV block manager."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+serde_json = "1"
+
+[dev-dependencies]
+loom = "0.7"
+proptest = "1"
 
 [lints]
 workspace = true
