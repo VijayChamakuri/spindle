@@ -101,6 +101,8 @@ def contiguous_waste(reserved: Iterable[int], live: Iterable[int]) -> float:
 class BlockAllocator:
     """Free list plus per-request block tables over ``num_blocks`` blocks."""
 
+    RECENT_FREES = 1024
+
     def __init__(self, num_blocks: int, block_size: int, bytes_per_slot: int = 1) -> None:
         if num_blocks < 1 or block_size < 1:
             raise ValueError("num_blocks and block_size must be positive")
@@ -111,7 +113,7 @@ class BlockAllocator:
         self._owner: list[RequestId | None] = [None] * num_blocks
         self._tables: dict[RequestId, list[int]] = {}
         self._tokens: dict[RequestId, int] = {}
-        self._freed: set[RequestId] = set()
+        self._freed: dict[RequestId, None] = {}
 
     # -- request lifecycle -------------------------------------------------------------
 
@@ -119,15 +121,18 @@ class BlockAllocator:
         """Register ``request_id`` and make room for ``num_tokens`` tokens."""
         if request_id in self._tables:
             raise DuplicateRequestError(f"request {request_id!r} already holds blocks")
-        self._freed.discard(request_id)
-        self._tables[request_id] = []
-        self._tokens[request_id] = 0
-        try:
-            return self.append_tokens(request_id, num_tokens)
-        except OutOfBlocksError:
-            self.free(request_id)
-            self._freed.discard(request_id)
-            raise
+        if num_tokens < 0:
+            raise ValueError(f"cannot allocate a negative number of tokens ({num_tokens})")
+        needed = blocks_needed(num_tokens, self.block_size)
+        if needed > len(self._free):
+            raise OutOfBlocksError(
+                f"request {request_id!r} needs {needed} blocks, {len(self._free)} free"
+            )
+        self._freed.pop(request_id, None)
+        blocks = [self._take(request_id) for _ in range(needed)]
+        self._tables[request_id] = blocks
+        self._tokens[request_id] = num_tokens
+        return list(blocks)
 
     def append_tokens(self, request_id: RequestId, n: int) -> list[int]:
         """Account for ``n`` more tokens; take new blocks only when the last one is full.
@@ -163,7 +168,9 @@ class BlockAllocator:
                 raise BlockAllocatorError(f"block {b} is not owned by {request_id!r}")
             self._owner[b] = None
             self._free.append(b)
-        self._freed.add(request_id)
+        self._freed[request_id] = None
+        if len(self._freed) > self.RECENT_FREES:
+            del self._freed[next(iter(self._freed))]
         return blocks
 
     # -- queries -----------------------------------------------------------------------
