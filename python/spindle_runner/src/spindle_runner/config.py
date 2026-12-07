@@ -21,6 +21,10 @@ DTYPE_VAR = "SPINDLE_DTYPE"
 MAX_NEW_TOKENS_VAR = "SPINDLE_MAX_NEW_TOKENS"
 RUNNER_BIND_ADDR_VAR = "SPINDLE_RUNNER_BIND_ADDR"
 RUNNER_PORT_VAR = "SPINDLE_RUNNER_PORT"
+KV_BLOCK_SIZE_VAR = "SPINDLE_KV_BLOCK_SIZE"
+KV_NUM_BLOCKS_VAR = "SPINDLE_KV_NUM_BLOCKS"
+MAX_BATCH_SIZE_VAR = "SPINDLE_MAX_BATCH_SIZE"
+MAX_QUEUE_VAR = "SPINDLE_MAX_QUEUE"
 
 SUPPORTED_PROVIDERS = frozenset({"fake", "local"})
 SUPPORTED_DEVICES = frozenset({"cpu", "mps"})
@@ -35,6 +39,15 @@ DEFAULT_DTYPE = "float32"
 DEFAULT_MAX_NEW_TOKENS = 256
 DEFAULT_RUNNER_BIND_ADDR = "127.0.0.1"
 DEFAULT_RUNNER_PORT = 8802
+DEFAULT_KV_BLOCK_SIZE = 16
+DEFAULT_KV_NUM_BLOCKS = 1024
+DEFAULT_MAX_BATCH_SIZE = 8
+DEFAULT_MAX_QUEUE = 64
+
+KV_BLOCK_SIZE_LIMIT = 256
+KV_NUM_BLOCKS_LIMIT = 1_000_000
+MAX_BATCH_SIZE_LIMIT = 1024
+MAX_QUEUE_LIMIT = 100_000
 
 MAX_NEW_TOKENS_LIMIT = 32768
 
@@ -95,6 +108,14 @@ def _int_in(lo: int, hi: int) -> Callable[[str], int | None]:
     return parse
 
 
+def _power_of_two(lo: int, hi: int) -> Callable[[str], int | None]:
+    def parse(s: str) -> int | None:
+        n = int(s)
+        return n if lo <= n <= hi and n & (n - 1) == 0 else None
+
+    return parse
+
+
 def _ip(s: str) -> str | None:
     ipaddress.ip_address(s)
     return s
@@ -112,6 +133,10 @@ class RunnerConfig:
     max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS
     bind_addr: str = DEFAULT_RUNNER_BIND_ADDR
     port: int = DEFAULT_RUNNER_PORT
+    kv_block_size: int = DEFAULT_KV_BLOCK_SIZE
+    kv_num_blocks: int = DEFAULT_KV_NUM_BLOCKS
+    max_batch_size: int = DEFAULT_MAX_BATCH_SIZE
+    max_queue: int = DEFAULT_MAX_QUEUE
 
 
 def _choices(values: frozenset[str]) -> str:
@@ -181,5 +206,33 @@ def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
             "an integer port between 1 and 65535",
             _int_in(1, 65535),
             DEFAULT_RUNNER_PORT,
+        ),
+        kv_block_size=parse_var(
+            source,
+            KV_BLOCK_SIZE_VAR,
+            f"a power of 2 between 1 and {KV_BLOCK_SIZE_LIMIT} (tokens per KV block)",
+            _power_of_two(1, KV_BLOCK_SIZE_LIMIT),
+            DEFAULT_KV_BLOCK_SIZE,
+        ),
+        kv_num_blocks=parse_var(
+            source,
+            KV_NUM_BLOCKS_VAR,
+            f"an integer between 1 and {KV_NUM_BLOCKS_LIMIT} (KV blocks in the pool)",
+            _int_in(1, KV_NUM_BLOCKS_LIMIT),
+            DEFAULT_KV_NUM_BLOCKS,
+        ),
+        max_batch_size=parse_var(
+            source,
+            MAX_BATCH_SIZE_VAR,
+            f"an integer between 1 and {MAX_BATCH_SIZE_LIMIT} (running requests per step)",
+            _int_in(1, MAX_BATCH_SIZE_LIMIT),
+            DEFAULT_MAX_BATCH_SIZE,
+        ),
+        max_queue=parse_var(
+            source,
+            MAX_QUEUE_VAR,
+            f"an integer between 1 and {MAX_QUEUE_LIMIT} (waiting requests)",
+            _int_in(1, MAX_QUEUE_LIMIT),
+            DEFAULT_MAX_QUEUE,
         ),
     )
