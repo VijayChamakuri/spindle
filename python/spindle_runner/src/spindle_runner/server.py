@@ -26,11 +26,14 @@ from typing import Any
 import anyio
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Receive, Scope, Send
 
 from spindle_runner import __version__
 from spindle_runner.config import RunnerConfig, load_config
+from spindle_runner.metrics import Delivery, RunnerMetrics
 from spindle_runner.providers import GenerationResult
 from spindle_runner.runtime import ServedModel, build_served_model
 from spindle_runner.scheduler import QueueFullError, RequestTooLargeError
@@ -215,6 +218,7 @@ def _stream(
     prompt_ids: list[int],
     max_new: int,
     request_id: str,
+    delivery: Delivery,
 ) -> tuple[Future[None], Future[GenerationResult], StreamingResponse]:
     loop = asyncio.get_running_loop()
     frames: asyncio.Queue[str | None] = asyncio.Queue()
@@ -242,31 +246,47 @@ def _stream(
         yield writer.chunk({"role": "assistant"})
         while (delta := await frames.get()) is not None:
             yield writer.chunk({"content": delta})
+            delivery.token_sent(delta)
         try:
             generation = result.result()
         except Exception:  # noqa: BLE001 - stream headers have already been sent
             yield event({"error": {"message": "generation failed", "type": "server_error"}})
+            delivery.finish(500, "error")
             return
         usage = token_usage(len(prompt_ids), len(generation.token_ids))
         for frame in writer.finish(generation.finish_reason, usage):
             yield frame
 
-    return accepted, result, DisconnectStreamingResponse(frames_for_client(), result.cancel)
+        delivery.finish(200, generation.finish_reason)
+
+    def close() -> None:
+        result.cancel()
+        delivery.finish(499, "cancelled")
+
+    return accepted, result, DisconnectStreamingResponse(frames_for_client(), close)
 
 
 def create_app(served: ServedModel) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        served.engine.stop()
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(served.engine.stop)
 
     app = FastAPI(title="spindle-runner", version=__version__, lifespan=lifespan)
     app.state.served = served
+    scheduler = served.engine.scheduler
+    metrics = RunnerMetrics(scheduler.allocator.num_blocks)
+    scheduler.metrics = metrics
     created = int(time.time())
 
     @app.exception_handler(APIError)
-    async def _api_error(_: Request, exc: APIError) -> JSONResponse:
-        return exc.response()
+    async def _api_error(request: Request, exc: APIError) -> JSONResponse:
+        response = exc.response()
+        if delivery := getattr(request.state, "delivery", None):
+            response.background = BackgroundTask(delivery.finish, exc.status)
+        return response
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -279,6 +299,12 @@ def create_app(served: ServedModel) -> FastAPI:
     async def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__, "model": served.name}
 
+    @app.get("/metrics")
+    async def prometheus_metrics() -> Response:
+        return Response(
+            generate_latest(metrics.registry), headers={"Content-Type": CONTENT_TYPE_LATEST}
+        )
+
     @app.get("/v1/models")
     async def models() -> dict[str, Any]:
         return {
@@ -290,6 +316,7 @@ def create_app(served: ServedModel) -> FastAPI:
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request) -> Response:
+        delivery = request.state.delivery = Delivery(metrics)
         try:
             body = await request.json()
         except ValueError as err:
@@ -324,7 +351,13 @@ def create_app(served: ServedModel) -> FastAPI:
                 if decoder is None:
                     raise _bad("stream", "streaming requires a byte-level tokenizer")
                 accepted, future, response = _stream(
-                    served, req, CompletionText(decoder, req.stop), prompt_ids, max_new, request_id
+                    served,
+                    req,
+                    CompletionText(decoder, req.stop),
+                    prompt_ids,
+                    max_new,
+                    request_id,
+                    delivery,
                 )
                 try:
                     await asyncio.wrap_future(accepted)
@@ -346,6 +379,9 @@ def create_app(served: ServedModel) -> FastAPI:
             raise APIError(429, str(err), type_="rate_limit_error", code="queue_full") from err
         except RequestTooLargeError as err:
             raise _bad("max_tokens", str(err)) from err
+        except asyncio.CancelledError:
+            delivery.finish(499, "cancelled")
+            raise
         duration_s = time.perf_counter() - started
 
         text = served.tokenizer.decode(result.token_ids)
@@ -363,6 +399,11 @@ def create_app(served: ServedModel) -> FastAPI:
             result.finish_reason,
             duration_s * 1000,
         )
+
+        async def sent() -> None:
+            delivery.token_sent(text)
+            delivery.finish(200, result.finish_reason)
+
         return JSONResponse(
             {
                 "id": request_id,
@@ -377,7 +418,8 @@ def create_app(served: ServedModel) -> FastAPI:
                     }
                 ],
                 "usage": usage,
-            }
+            },
+            background=BackgroundTask(sent),
         )
 
     return app

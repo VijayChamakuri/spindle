@@ -200,8 +200,12 @@ class BlockAllocator:
         positions = range(start, start + n)
         return [table[p // bs] for p in positions], [p % bs for p in positions]
 
+    @property
+    def blocks_in_use(self) -> int:
+        return self.num_blocks - len(self._free)
+
     def stats(self) -> BlockStats:
-        in_use = self.num_blocks - len(self._free)
+        in_use = self.blocks_in_use
         return BlockStats(
             blocks_total=self.num_blocks,
             blocks_in_use=in_use,
