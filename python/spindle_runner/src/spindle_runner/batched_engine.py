@@ -178,19 +178,36 @@ class BatchedEngine:
             self._thread.start()
 
     def _loop(self) -> None:
+        try:
+            self._run_steps()
+        finally:
+            with self._start_lock:
+                self._stopping = True
+            error = RequestCancelledError("engine stopped")
+            self._fail_all(error)
+            while True:
+                try:
+                    item = self._inbox.get_nowait()
+                except queue.Empty:
+                    break
+                if isinstance(item, _Submit):
+                    if item.accepted is not None:
+                        _resolve(item.accepted, error=error)
+                    _resolve(item.future, error=error)
+            with self._start_lock:
+                self._thread = None
+                self._stopping = False
+
+    def _run_steps(self) -> None:
         while True:
             block = not self.scheduler.has_work()
             if not self._drain(block):
-                self._fail_all(RequestCancelledError("engine stopped"))
-                with self._start_lock:
-                    self._thread = None
-                    self._stopping = False
                 return
             if not self.scheduler.has_work():
                 continue
             try:
                 finished = self.scheduler.step()
-            except BaseException as err:  # noqa: BLE001 - fail in-flight callers and keep serving
+            except Exception as err:  # noqa: BLE001 - fail in-flight callers and keep serving
                 log.error(
                     "engine step failed (%s); dropping in-flight requests", type(err).__name__
                 )
@@ -200,8 +217,11 @@ class BatchedEngine:
                 self.step_stats.append(self.scheduler.last_stats)
             for r in finished:
                 fut = self._futures.pop(r.request_id)
-                assert r.finish_reason is not None
-                _resolve(fut, GenerationResult(list(r.output), r.finish_reason))
+                if r.error is not None:
+                    _resolve(fut, error=r.error)
+                else:
+                    assert r.finish_reason is not None
+                    _resolve(fut, GenerationResult(list(r.output), r.finish_reason))
 
     def _drain(self, block: bool) -> bool:
         """Apply queued commands; return False when asked to stop."""

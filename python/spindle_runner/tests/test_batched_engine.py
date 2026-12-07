@@ -98,3 +98,40 @@ def test_explicit_cancel_settles_pending_future(gated_engine) -> None:
     with pytest.raises(RequestCancelledError):
         future.result(5)
     assert engine.scheduler.allocator.stats().blocks_in_use == 0
+
+
+def test_token_callback_failure_preserves_batch_peer(gated_engine) -> None:
+    engine, runner = gated_engine
+    gate = engine.submit([0], 2)
+    assert runner.entered.wait(5)
+
+    def fail(_token: int, _terminal: bool) -> bool:
+        raise RuntimeError("token callback failed")
+
+    failed = engine.submit_with_id([1], 4, on_token=fail)[1]
+    peer = engine.submit([2], 3)
+    runner.release.set()
+
+    assert gate.result(5).token_ids == [1, 2]
+    with pytest.raises(RuntimeError, match="token callback failed"):
+        failed.result(5)
+    assert peer.result(5).token_ids == [3, 4, 5]
+    assert engine.scheduler.allocator.stats().blocks_in_use == 0
+
+
+def test_engine_loop_propagates_keyboard_interrupt(monkeypatch) -> None:
+    class Interrupt(FakeStepRunner):
+        def prefill(self, request: Request) -> int:
+            raise KeyboardInterrupt
+
+    engine = BatchedEngine(Scheduler(BlockAllocator(8, 4), Interrupt(), frozenset(), 1, 1), 16)
+    monkeypatch.setattr(engine, "_ensure_started", lambda: None)
+    future = engine.submit([1], 2)
+    # Keep the old loop from waiting forever after it swallows the interrupt.
+    drain = engine._drain
+    monkeypatch.setattr(engine, "_drain", lambda block: not future.done() and drain(block))
+    with pytest.raises(KeyboardInterrupt):
+        engine._loop()
+    with pytest.raises(RequestCancelledError, match="engine stopped"):
+        future.result()
+    assert engine.scheduler.allocator.stats().blocks_in_use == 0
