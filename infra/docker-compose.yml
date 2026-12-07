@@ -1,0 +1,38 @@
+# Spindle local observability stack.
+#
+# Usage (from the repo root):
+#   docker compose --env-file .env -f infra/docker-compose.yml up -d
+# Without a .env file the defaults below apply:
+#   docker compose -f infra/docker-compose.yml up -d
+#
+# Every host port is bound to 127.0.0.1 and can be overridden from .env.
+# Never change these to default ports (9090, 3000, ...): other projects use them.
+
+name: spindle
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9092}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      # Docker Desktop resolves this name already; the mapping makes Linux hosts work too.
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3400}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus-data:
+  grafana-data:
