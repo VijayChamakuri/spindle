@@ -33,6 +33,10 @@ const SECRET_MARKERS: [&str; 4] = ["KEY", "TOKEN", "SECRET", "PASSWORD"];
 pub enum Providers {
     /// Deterministic fakes: no model weights, no network, no cost.
     Fake,
+    /// The real model, run by the Python model runner. The gateway behaves the same
+    /// either way until it starts forwarding requests; accepting the value lets one
+    /// shared `.env` configure both processes.
+    Local,
 }
 
 impl Providers {
@@ -40,6 +44,7 @@ impl Providers {
     pub fn as_str(self) -> &'static str {
         match self {
             Providers::Fake => "fake",
+            Providers::Local => "local",
         }
     }
 }
@@ -51,7 +56,7 @@ pub struct Config {
     pub bind_addr: IpAddr,
     /// Port the HTTP listener binds to.
     pub gateway_port: u16,
-    /// Provider set; only `fake` exists in M0.
+    /// Provider set: `fake` (default) or `local`.
     pub providers: Providers,
     /// `tracing` filter directive, for example `info` or `spindle_server=debug`.
     pub log: String,
@@ -147,8 +152,12 @@ impl Config {
         let providers = parse_var(
             &lookup,
             PROVIDERS_VAR,
-            "\"fake\" (the only provider available in this milestone)",
-            |s| (s == "fake").then_some(Providers::Fake),
+            "one of \"fake\" or \"local\"",
+            |s| match s {
+                "fake" => Some(Providers::Fake),
+                "local" => Some(Providers::Local),
+                _ => None,
+            },
         )?
         .unwrap_or(Providers::Fake);
 
@@ -234,6 +243,14 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("SPINDLE_PROVIDERS"), "{msg}");
         assert!(msg.contains("\"fake\""), "{msg}");
+        assert!(msg.contains("\"local\""), "{msg}");
+    }
+
+    #[test]
+    fn local_provider_is_accepted() {
+        let cfg = Config::from_map(&map(&[("SPINDLE_PROVIDERS", "local")])).unwrap();
+        assert_eq!(cfg.providers, Providers::Local);
+        assert_eq!(cfg.providers.as_str(), "local");
     }
 
     #[test]
