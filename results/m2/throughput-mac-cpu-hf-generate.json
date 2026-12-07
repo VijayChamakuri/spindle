@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "benchmark": "throughput_m2",
+  "engine": "hf_generate",
+  "git_sha": "0610c282b7008cd7f71fc23c691006358747995c",
+  "git_dirty": false,
+  "command": "uv run --project python/spindle_runner python bench/throughput_m2.py --engine hf",
+  "started_at": "2026-12-07T20:10:43Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    }
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "trace": "bench/prompts/throughput_v1.jsonl",
+  "warmup_requests": 4,
+  "runs": 3,
+  "concurrency": 1,
+  "settings": {
+    "max_new_tokens": 64,
+    "mode": "serial, one at a time"
+  },
+  "metrics": {
+    "throughput": {
+      "value": 22.967215063365373,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 22.892434816596047,
+        "median": 22.967215063365373,
+        "max": 22.98435413859168
+      },
+      "samples": [
+        22.98435413859168,
+        22.967215063365373,
+        22.892434816596047
+      ]
+    },
+    "output_tokens_per_run": {
+      "value": 1702,
+      "unit": "tokens",
+      "spread": {
+        "min": 1702,
+        "median": 1702,
+        "max": 1702
+      }
+    }
+  },
+  "raw_samples_path": "results/m2/throughput-mac-cpu-hf-generate-samples.json"
+}

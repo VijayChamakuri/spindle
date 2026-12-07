@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from spindle_runner.batched_engine import BatchedEngine, build_fake_engine, build_paged_engine
 from spindle_runner.config import RunnerConfig
 from spindle_runner.providers import FakeModelProvider, ModelProvider
 from spindle_runner.tokenizer import FakeTokenizer, Tokenizer
@@ -40,6 +41,7 @@ class ServedModel:
     revision: str | None
     tokenizer: Tokenizer
     provider: ModelProvider
+    engine: BatchedEngine
     max_new_tokens: int
     max_context: int
 
@@ -64,6 +66,13 @@ def build_served_model(cfg: RunnerConfig) -> ServedModel:
             revision=None,
             tokenizer=FakeTokenizer(),
             provider=FakeModelProvider(),
+            engine=build_fake_engine(
+                cfg.max_batch_size,
+                cfg.max_queue,
+                cfg.kv_block_size,
+                cfg.kv_num_blocks,
+                FAKE_CONTEXT,
+            ),
             max_new_tokens=cfg.max_new_tokens,
             max_context=FAKE_CONTEXT,
         )
@@ -83,18 +92,26 @@ def build_served_model(cfg: RunnerConfig) -> ServedModel:
     log.info("loading checkpoint model=%s revision=%s", cfg.model_id, cfg.model_revision)
     path = download_checkpoint(cfg.model_id, cfg.model_revision)
     model = load_model(path, dtype=dtype, device=cfg.device)
-    engine = GreedyEngine(model, load_eos_token_ids(path))
+    eos = load_eos_token_ids(path)
+    engine = GreedyEngine(model, eos)
+    batched = build_paged_engine(
+        model, eos, cfg.max_batch_size, cfg.max_queue, cfg.kv_block_size, cfg.kv_num_blocks
+    )
     log.info(
-        "model ready device=%s dtype=%s layers=%d",
+        "model ready device=%s dtype=%s layers=%d kv_blocks=%d block_size=%d max_batch=%d",
         cfg.device,
         cfg.dtype,
         model.cfg.num_hidden_layers,
+        cfg.kv_num_blocks,
+        cfg.kv_block_size,
+        cfg.max_batch_size,
     )
     return ServedModel(
         name=cfg.model_id,
         revision=cfg.model_revision,
         tokenizer=HFTokenizer(path),
         provider=engine,
+        engine=batched,
         max_new_tokens=cfg.max_new_tokens,
         max_context=engine.max_context,
     )
