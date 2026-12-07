@@ -19,17 +19,23 @@ enum Outcome {
     Shutdown,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Delivery {
+    Token(u32),
+    Settled(Outcome),
+}
+
 enum Command {
-    Submit(mpsc::Sender<Outcome>),
+    Submit(mpsc::Sender<Delivery>),
     Cancel,
     Shutdown,
 }
 
-fn settle(caller: &mut Option<mpsc::Sender<Outcome>>, outcome: Outcome) {
+fn settle(caller: &mut Option<mpsc::Sender<Delivery>>, outcome: Outcome) {
     caller
         .take()
         .expect("exactly one settlement")
-        .send(outcome)
+        .send(Delivery::Settled(outcome))
         .unwrap();
 }
 
@@ -66,6 +72,7 @@ fn model(race: Race) {
                     boundary.send(()).unwrap();
                     thread::yield_now();
                     assert!(engine.accept(0, 2, false).is_some());
+                    caller.as_ref().unwrap().send(Delivery::Token(2)).unwrap();
                     engine.finish_step();
                     settle(&mut caller, Outcome::Finished);
                     assert!(matches!(incoming.recv().unwrap(), Command::Cancel));
@@ -116,15 +123,18 @@ fn model(race: Race) {
             assert_eq!(engine.allocator().stats().blocks_free, 2);
         });
 
+        submitter.join().unwrap();
         if matches!(race, Race::DuringShutdown) {
-            submitter.join().unwrap();
             commands.send(Command::Shutdown).unwrap();
-        } else {
-            submitter.join().unwrap();
         }
+        if matches!(race, Race::TerminalStep) {
+            assert_eq!(result.recv().unwrap(), Delivery::Token(2));
+        }
+        let Delivery::Settled(settled) = result.recv().unwrap() else {
+            panic!("caller must receive a terminal result");
+        };
         cancelling.join().unwrap();
         owner.join().unwrap();
-        let settled = result.recv().unwrap();
         match race {
             Race::TerminalStep => assert_eq!(settled, Outcome::Finished),
             Race::BeforeAdmission => assert_eq!(settled, Outcome::Cancelled),
