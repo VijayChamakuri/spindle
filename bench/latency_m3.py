@@ -33,6 +33,7 @@ class Server:
     port: int
     args: tuple[str, ...]
     env: dict[str, str]
+    executable: str = sys.executable
 
     @property
     def base_url(self) -> str:
@@ -62,14 +63,20 @@ OFFLINE = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
 
 
 @asynccontextmanager
-async def serving(server: Server) -> AsyncIterator[None]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("SPINDLE_")}
+async def serving(
+    server: Server, model_id: str = DEFAULT_MODEL_ID, startup_seconds: int = 90
+) -> AsyncIterator[None]:
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("SPINDLE_")
+    }
     env.update(OFFLINE, **server.env)
     SCRATCH.mkdir(parents=True, exist_ok=True)
     log_path = SCRATCH / f"m3-{server.engine}.log"
     with log_path.open("w", encoding="utf-8") as log:
         process = await asyncio.create_subprocess_exec(
-            sys.executable,
+            server.executable,
             *server.args,
             cwd=_common.REPO,
             env=env,
@@ -77,14 +84,16 @@ async def serving(server: Server) -> AsyncIterator[None]:
             stderr=subprocess.STDOUT,
         )
         try:
-            deadline = monotonic() + 90
+            deadline = monotonic() + startup_seconds
             async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
                 while True:
                     if process.returncode is not None or monotonic() >= deadline:
-                        raise RuntimeError(f"{server.engine} failed to start; see {log_path}")
+                        raise RuntimeError(
+                            f"{server.engine} failed to start; see {log_path}"
+                        )
                     try:
                         response = await client.get(server.base_url + "/healthz")
-                        if response.is_success and response.json()["model"] == DEFAULT_MODEL_ID:
+                        if response.is_success and response.json()["model"] == model_id:
                             break
                     except httpx.TransportError:
                         pass
@@ -101,7 +110,9 @@ async def serving(server: Server) -> AsyncIterator[None]:
 
 
 class CountMismatch(RuntimeError):
-    def __init__(self, engine: str, level: int, index: int, expected: int, actual: int) -> None:
+    def __init__(
+        self, engine: str, level: int, index: int, expected: int, actual: int
+    ) -> None:
         super().__init__(
             f"{engine} c={level} request {index}: expected {expected} tokens, got {actual}"
         )
@@ -126,15 +137,22 @@ async def sweeps(items: list[dict]) -> dict[str, dict]:
                     row = await measure(client, url, DEFAULT_MODEL_ID, items, level)
                     counts = [r["output_tokens"] for r in row["requests"]]
                     for request in row["requests"]:
-                        if len(request["inter_token_gaps_ms"]) + 1 != request["output_tokens"]:
+                        if (
+                            len(request["inter_token_gaps_ms"]) + 1
+                            != request["output_tokens"]
+                        ):
                             raise RuntimeError(
                                 f"{server.engine} {request['id']}: chunk count differs from usage"
                             )
                     if reference is None:
                         reference = counts
-                    for index, (expected, actual) in enumerate(zip(reference, counts, strict=True)):
+                    for index, (expected, actual) in enumerate(
+                        zip(reference, counts, strict=True)
+                    ):
                         if actual != expected:
-                            raise CountMismatch(server.engine, level, index, expected, actual)
+                            raise CountMismatch(
+                                server.engine, level, index, expected, actual
+                            )
                     runs.append(row)
                     print(
                         f"{server.engine} c={level} run {run}: "
@@ -223,7 +241,9 @@ def summarize(levels: dict, reference: dict) -> dict:
         )["value"]
         ratio = [run["metrics"]["throughput"] / hf for run in runs]
         metrics[f"ratio_vs_hf_c{level}"] = _common.spread(ratio, "ratio")
-        metrics[f"wall_time_c{level}"] = _common.spread([run["wall_s"] for run in runs], "s")
+        metrics[f"wall_time_c{level}"] = _common.spread(
+            [run["wall_s"] for run in runs], "s"
+        )
     return metrics
 
 
@@ -249,10 +269,14 @@ def main() -> None:
         diagnose_counts(mismatch)
         raise SystemExit("per-prompt token counts differ; benchmark stopped") from None
     if _common.git_state() != (git_sha, False):
-        raise SystemExit("git tree changed during the sweep; results were not published")
+        raise SystemExit(
+            "git tree changed during the sweep; results were not published"
+        )
 
     metrics = {
-        server.engine: summarize(measurements[server.engine], measurements["hf_generate"])
+        server.engine: summarize(
+            measurements[server.engine], measurements["hf_generate"]
+        )
         for server in SERVERS
     }
     for server in SERVERS:
@@ -270,7 +294,9 @@ def main() -> None:
             "started_at": started_at,
             "hardware": hardware,
             "software": software,
-            "model": _common.model_stamp(DEFAULT_MODEL_ID, DEFAULT_MODEL_REVISION, cfg.dtype),
+            "model": _common.model_stamp(
+                DEFAULT_MODEL_ID, DEFAULT_MODEL_REVISION, cfg.dtype
+            ),
             "trace": TRACE.as_posix(),
             "concurrency": list(LEVELS),
             "warmup_requests": WARMUP,
@@ -278,8 +304,12 @@ def main() -> None:
             "settings": {
                 "max_new_tokens": MAX_TOKENS,
                 "max_batch_size": SPINDLE_BATCH if server.engine == "spindle" else 1,
-                "kv_block_size": cfg.kv_block_size if server.engine == "spindle" else None,
-                "kv_num_blocks": cfg.kv_num_blocks if server.engine == "spindle" else None,
+                "kv_block_size": cfg.kv_block_size
+                if server.engine == "spindle"
+                else None,
+                "kv_num_blocks": cfg.kv_num_blocks
+                if server.engine == "spindle"
+                else None,
                 "decode": "greedy",
                 "port": server.port,
                 "server_argv": ["python", *server.args],
@@ -302,7 +332,10 @@ def main() -> None:
         }
         write_json(samples_path, {"levels": levels})
         write_json(OUT / f"{stem}.json", report)
-    if all(metrics["spindle"][f"ratio_vs_hf_c{level}"]["value"] <= 1 for level in LEVELS[1:]):
+    if all(
+        metrics["spindle"][f"ratio_vs_hf_c{level}"]["value"] <= 1
+        for level in LEVELS[1:]
+    ):
         from hf_server import cached_checkpoint
         from spindle_runner.model import load_eos_token_ids
         from spindle_runner.tokenizer import HFTokenizer

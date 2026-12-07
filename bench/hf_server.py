@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -15,7 +16,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from golden import MAX_NEW_TOKENS, hf_reference
 from huggingface_hub import snapshot_download
-from spindle_runner.config import DEFAULT_MODEL_ID, DEFAULT_MODEL_REVISION, parse_var
+from spindle_runner.config import (
+    DEFAULT_MODEL_ID,
+    DEFAULT_MODEL_REVISION,
+    load_config,
+    parse_var,
+)
 from spindle_runner.model import load_eos_token_ids
 from spindle_runner.runtime import CHECKPOINT_PATTERNS
 from spindle_runner.server import APIError, parse_chat_request
@@ -26,11 +32,13 @@ from transformers.generation.streamers import BaseStreamer
 BASELINE_PORT = 8803
 
 
-def cached_checkpoint() -> Path:
+def cached_checkpoint(
+    model_id=DEFAULT_MODEL_ID, revision=DEFAULT_MODEL_REVISION
+) -> Path:
     return Path(
         snapshot_download(
-            DEFAULT_MODEL_ID,
-            revision=DEFAULT_MODEL_REVISION,
+            model_id,
+            revision=revision,
             allow_patterns=CHECKPOINT_PATTERNS,
             token=False,
             local_files_only=True,
@@ -64,7 +72,9 @@ class TokenStreamer(BaseStreamer):
         self.count += 1
         if token in self.eos:
             self.reason = "stop"
-        delta, _ = self.text.push(token, token in self.eos or self.count == self.max_tokens)
+        delta, _ = self.text.push(
+            token, token in self.eos or self.count == self.max_tokens
+        )
         self.send(delta)
 
     def end(self) -> None:
@@ -72,17 +82,22 @@ class TokenStreamer(BaseStreamer):
         pass
 
 
-def create_app(checkpoint: Path) -> FastAPI:
+def create_app(
+    checkpoint: Path,
+    model_id: str = DEFAULT_MODEL_ID,
+    dtype: torch.dtype = torch.float32,
+    device: str = "cpu",
+) -> FastAPI:
     tokenizer = HFTokenizer(checkpoint)
     eos = load_eos_token_ids(checkpoint)
-    model = hf_reference(checkpoint, sorted(eos))
+    model = hf_reference(checkpoint, sorted(eos), dtype, device)
     lock = asyncio.Lock()
     producers: set[asyncio.Task] = set()
     app = FastAPI(title="Spindle Hugging Face benchmark baseline")
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
-        return {"status": "ok", "model": DEFAULT_MODEL_ID}
+        return {"status": "ok", "model": model_id}
 
     @app.exception_handler(APIError)
     async def api_error(_: Request, error: APIError) -> JSONResponse:
@@ -91,10 +106,12 @@ def create_app(checkpoint: Path) -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat(request: Request) -> StreamingResponse:
         req = parse_chat_request(await request.json())
-        if req.model != DEFAULT_MODEL_ID:
+        if req.model != model_id:
             raise APIError(404, "unknown model", param="model", code="model_not_found")
         if not req.stream or req.stop:
-            raise APIError(400, "the baseline requires stream=true and no stop sequences")
+            raise APIError(
+                400, "the baseline requires stream=true and no stop sequences"
+            )
         prompt = tokenizer.encode_chat(req.messages)
         limit = min(req.max_tokens or MAX_NEW_TOKENS, MAX_NEW_TOKENS)
         decoder = tokenizer.incremental_decoder()
@@ -116,7 +133,7 @@ def create_app(checkpoint: Path) -> FastAPI:
 
         @torch.inference_mode()
         def generate() -> None:
-            ids = torch.tensor([prompt])
+            ids = torch.tensor([prompt], device=device)
             model.generate(
                 ids,
                 attention_mask=torch.ones_like(ids),
@@ -129,7 +146,9 @@ def create_app(checkpoint: Path) -> FastAPI:
                 async with lock:
                     await asyncio.to_thread(generate)
             except Exception as err:  # noqa: BLE001 - never log prompt or completion text
-                logging.getLogger(__name__).error("HF generate failed (%s)", type(err).__name__)
+                logging.getLogger(__name__).error(
+                    "HF generate failed (%s)", type(err).__name__
+                )
                 return False
             finally:
                 frames.put_nowait(None)
@@ -144,9 +163,13 @@ def create_app(checkpoint: Path) -> FastAPI:
             while (delta := await frames.get()) is not None:
                 yield writer.chunk({"content": delta})
             if not await asyncio.shield(producer):
-                yield event({"error": {"message": "generation failed", "type": "server_error"}})
+                yield event(
+                    {"error": {"message": "generation failed", "type": "server_error"}}
+                )
                 return
-            for frame in writer.finish(streamer.reason, token_usage(len(prompt), streamer.count)):
+            for frame in writer.finish(
+                streamer.reason, token_usage(len(prompt), streamer.count)
+            ):
                 yield frame
 
         return StreamingResponse(stream(), media_type="text/event-stream")
@@ -160,8 +183,7 @@ def _parse_port(raw: str) -> int | None:
 
 
 def main() -> None:
-    import os
-
+    cfg = load_config()
     port = parse_var(
         os.environ,
         "SPINDLE_HF_BASELINE_PORT",
@@ -169,7 +191,17 @@ def main() -> None:
         _parse_port,
         BASELINE_PORT,
     )
-    uvicorn.run(create_app(cached_checkpoint()), host="127.0.0.1", port=port, access_log=False)
+    uvicorn.run(
+        create_app(
+            cached_checkpoint(cfg.model_id, cfg.model_revision),
+            cfg.model_id,
+            getattr(torch, cfg.dtype),
+            cfg.device,
+        ),
+        host="127.0.0.1",
+        port=port,
+        access_log=False,
+    )
 
 
 if __name__ == "__main__":
