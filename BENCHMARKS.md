@@ -258,43 +258,43 @@ Commands from the repository root and their output files.
 
 ## M6 Mac (Mac CPU, Apple M2, float32)
 
-**Overall stop rule missed.** The c16 throughput check passed at 1.108x the all-off control against a 0.95x floor. The control runs the Rust gateway and worker at `fb96c54`.
+**Overall stop rule missed.** The c16 throughput check passed at 1.108x the all-off control against a 0.95x floor. The control runs the Rust gateway and worker at `fb96c54`. The all-off rows and same-session ratio come from the original run at `12f6ac6`.
 
-The FP32 gateway golden matched 20/20 prompts and returned 861 tokens. The tiny pool forced 38 preemptions and matched 20 unpressured outputs. Maximum extend logit difference was 0.000804424 against a 1e-04 limit.
+The FP32 gateway golden matched 20/20 prompts and returned 861 tokens. With `SPINDLE_PREFILL_CHUNK=16`, the gateway golden matched 20/20 prompts and 861 tokens. The tiny pool forced 38 preemptions and matched 20 unpressured outputs. Maximum extend logit difference was 0.000804424 against a 1e-04 limit. The error falls with chunk size (8.04e-4 at 1, 5.71e-4 at 7, 2.26e-4 at 16, 3.81e-5 at 512), consistent with FP32 summation order, and the limit is not changed after the run.
 
 Each mode and concurrency used 1 full warmup and 3 measured runs with a 64-token cap. Cells report the median (min / max). TTFT uses localhost SSE timestamps from client dispatch. Raw samples include swap use before and after every run.
 
 ### Shared-prefix trace
 
-Hit rate counts first admissions that reused at least one full block. Both modes use chunking and preemption. [Trace JSONL](bench/prompts/shared_prefix_v1.jsonl)
+Request hit rate counts first admissions that reused at least one full block; token hit rate divides cached prompt tokens by prompt tokens at first admission. Both modes use chunking and preemption. [Trace JSONL](bench/prompts/shared_prefix_v1.jsonl)
 
-| Concurrency | Mode | Prefix hit rate | TTFT p50 (ms) | TTFT p99 (ms) |
-| --- | --- | --- | --- | --- |
-| 1 | cache-on | 100.0% (100.0% / 100.0%) | 103.39 (102.41 / 103.40) | 110.15 (108.92 / 128.77) |
-| 1 | cache-off | 0.0% (0.0% / 0.0%) | 527.54 (498.47 / 558.06) | 1557.88 (1320.10 / 1611.05) |
-| 8 | cache-on | 100.0% (100.0% / 100.0%) | 848.51 (845.03 / 851.19) | 890.54 (878.89 / 937.39) |
-| 8 | cache-off | 0.0% (0.0% / 0.0%) | 4323.85 (4126.11 / 4489.95) | 5686.82 (5368.72 / 8089.85) |
-| 16 | cache-on | 100.0% (100.0% / 100.0%) | 1658.29 (1642.31 / 1669.61) | 1804.99 (1745.39 / 1828.91) |
-| 16 | cache-off | 0.0% (0.0% / 0.0%) | 11355.30 (10614.81 / 12920.57) | 19058.51 (14166.42 / 19774.83) |
+| Concurrency | Mode | Request hit rate | Token hit rate | TTFT p50 (ms) | TTFT p99 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | cache-on | 100.0% (100.0% / 100.0%) | 98.3% (98.3% / 98.3%) | 104.12 (103.79 / 104.30) | 130.86 (119.98 / 211.09) |
+| 1 | cache-off | 0.0% (0.0% / 0.0%) | 0.0% (0.0% / 0.0%) | 494.41 (471.26 / 514.75) | 874.63 (589.28 / 1602.17) |
+| 8 | cache-on | 100.0% (100.0% / 100.0%) | 98.3% (98.3% / 98.3%) | 917.83 (883.40 / 926.70) | 1029.45 (948.03 / 1040.62) |
+| 8 | cache-off | 0.0% (0.0% / 0.0%) | 0.0% (0.0% / 0.0%) | 4625.08 (4197.03 / 5392.31) | 9725.48 (5530.54 / 13479.45) |
+| 16 | cache-on | 100.0% (100.0% / 100.0%) | 98.3% (98.3% / 98.3%) | 1786.39 (1634.38 / 1901.24) | 1959.32 (1959.10 / 3460.60) |
+| 16 | cache-off | 0.0% (0.0% / 0.0%) | 0.0% (0.0% / 0.0%) | 8693.14 (8652.71 / 9029.64) | 10016.87 (9892.41 / 20006.84) |
 
 ### Throughput trace
 
 Both all-on and chunk-off use prefix caching and preemption. [Trace JSONL](bench/prompts/throughput_v1.jsonl)
 
-| Concurrency | Mode | Output tokens/s | ITL p99 (ms) |
-| --- | --- | --- | --- |
-| 1 | all-on | 18.61 (17.35 / 20.79) | 127.05 (64.17 / 163.21) |
-| 1 | chunk-off | 21.30 (21.04 / 21.40) | 56.55 (54.68 / 61.38) |
-| 1 | all-off | 18.44 (17.31 / 19.50) | 117.42 (107.94 / 190.78) |
-| 8 | all-on | 45.75 (43.94 / 47.36) | 398.39 (372.41 / 489.41) |
-| 8 | chunk-off | 50.36 (50.24 / 51.03) | 236.07 (230.83 / 236.75) |
-| 8 | all-off | 37.32 (37.13 / 45.69) | 649.45 (467.24 / 876.95) |
-| 16 | all-on | 76.22 (65.67 / 76.51) | 467.70 (304.51 / 724.15) |
-| 16 | chunk-off | 64.88 (35.28 / 65.34) | 883.54 (846.35 / 1782.57) |
-| 16 | all-off | 68.77 (63.62 / 69.60) | 626.47 (426.70 / 645.34) |
+| Concurrency | Mode | Request hit rate | Token hit rate | Output tokens/s | ITL p99 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | all-on | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 21.23 (20.98 / 21.23) | 54.00 (52.60 / 60.49) |
+| 1 | chunk-off | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 21.27 (21.24 / 21.40) | 55.64 (52.03 / 57.24) |
+| 1 | all-off | — | — | 18.44 (17.31 / 19.50) | 117.42 (107.94 / 190.78) |
+| 8 | all-on | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 46.53 (44.37 / 48.78) | 378.24 (284.37 / 409.09) |
+| 8 | chunk-off | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 49.43 (49.09 / 50.95) | 250.50 (237.38 / 266.28) |
+| 8 | all-off | — | — | 37.32 (37.13 / 45.69) | 649.45 (467.24 / 876.95) |
+| 16 | all-on | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 82.76 (80.95 / 83.30) | 328.29 (326.31 / 339.08) |
+| 16 | chunk-off | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 81.01 (78.18 / 82.54) | 343.44 (327.57 / 347.24) |
+| 16 | all-off | — | — | 68.77 (63.62 / 69.60) | 626.47 (426.70 / 645.34) |
 
 Commands from the repository root and their output files.
 
 - [correctness](results/m6/correctness.json) · `uv run --project python/spindle_runner python bench/m6.py` · [raw samples](results/m6/correctness-samples.json)
-- [prefix-cache](results/m6/prefix-cache.json) · `uv run --project python/spindle_runner python bench/m6.py` · [raw samples](results/m6/prefix-cache-samples.json)
-- [chunked-prefill](results/m6/chunked-prefill.json) · `uv run --project python/spindle_runner python bench/m6.py` · [raw samples](results/m6/chunked-prefill-samples.json)
+- [prefix-cache](results/m6/prefix-cache.json) · `uv run --project python/spindle_runner python bench/m6.py --refresh` · [raw samples](results/m6/prefix-cache-samples.json)
+- [chunked-prefill](results/m6/chunked-prefill.json) · `uv run --project python/spindle_runner python bench/m6.py --refresh` · [raw samples](results/m6/chunked-prefill-samples.json)

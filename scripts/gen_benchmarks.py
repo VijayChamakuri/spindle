@@ -647,10 +647,20 @@ def gpu_m5() -> str:
     )
 
 
+def sci(number: float) -> str:
+    return f"{number:.2e}".replace("e-0", "e-")
+
+
 def mac_m6(sources: dict) -> str:
     prefix = sources["prefix-cache"]
     chunked = sources["chunked-prefill"]
     correct = sources["correctness"]
+    chunk_errors = read(correct["raw_samples_path"])["chunk_equivalence"][
+        "max_abs_logit_error"
+    ]
+    error_curve = ", ".join(
+        f"{sci(chunk_errors[size])} at {size}" for size in ("1", "7", "16", "512")
+    )
     prefix_rows = []
     for level in prefix["concurrency"]:
         for mode in prefix["settings"]["modes"]:
@@ -658,24 +668,44 @@ def mac_m6(sources: dict) -> str:
                 (
                     level,
                     mode,
-                    with_spread(prefix, f"{mode}_prefix_hit_rate_c{level}", fmt=".1%"),
+                    with_spread(
+                        prefix, f"{mode}_prefix_request_hit_rate_c{level}", fmt=".1%"
+                    ),
+                    with_spread(
+                        prefix, f"{mode}_prefix_token_hit_rate_c{level}", fmt=".1%"
+                    ),
                     with_spread(prefix, f"{mode}_ttft_p50_c{level}"),
                     with_spread(prefix, f"{mode}_ttft_p99_c{level}"),
                 )
             )
-    chunk_rows = [
-        (
-            level,
-            mode,
-            with_spread(chunked, f"{mode}_throughput_c{level}"),
-            with_spread(chunked, f"{mode}_inter_token_latency_p99_c{level}"),
-        )
-        for level in chunked["concurrency"]
-        for mode in chunked["settings"]["modes"]
-    ]
+    chunk_rows = []
+    for level in chunked["concurrency"]:
+        for mode in chunked["settings"]["modes"]:
+            req_key = f"{mode}_prefix_request_hit_rate_c{level}"
+            tok_key = f"{mode}_prefix_token_hit_rate_c{level}"
+            chunk_rows.append(
+                (
+                    level,
+                    mode,
+                    with_spread(chunked, req_key, fmt=".1%")
+                    if req_key in chunked["metrics"]
+                    else "—",
+                    with_spread(chunked, tok_key, fmt=".1%")
+                    if tok_key in chunked["metrics"]
+                    else "—",
+                    with_spread(chunked, f"{mode}_throughput_c{level}"),
+                    with_spread(chunked, f"{mode}_inter_token_latency_p99_c{level}"),
+                )
+            )
     ratio = value(chunked, "all_on_to_all_off_throughput_c16")
     throughput_passed = chunked["checks"]["throughput_pass"]
     passed = throughput_passed and all(correct["checks"].values())
+    stop_note = (
+        f" The all-off rows and same-session ratio come from the original run at "
+        f"`{chunked['stop_rule_reference']['git_sha'][:7]}`."
+        if "stop_rule_reference" in chunked
+        else ""
+    )
     return "\n\n".join(
         (
             f"## M6 Mac ({mac_label(correct)})",
@@ -686,15 +716,22 @@ def mac_m6(sources: dict) -> str:
                 f"{chunked['checks']['throughput_threshold']:.2f}x floor. "
                 f"The control runs the Rust gateway and worker at "
                 f"`{chunked['settings']['modes']['all-off']['engine_git_sha'][:7]}`."
+                f"{stop_note}"
             ),
             (
                 f"The FP32 gateway golden matched {value(correct, 'golden_matches'):.0f}/"
                 f"{value(correct, 'prompts_total'):.0f} prompts and returned "
-                f"{value(correct, 'tokens_compared'):.0f} tokens. The tiny pool forced "
-                f"{value(correct, 'preemptions'):.0f} preemptions and matched "
+                f"{value(correct, 'tokens_compared'):.0f} tokens. With `SPINDLE_PREFILL_CHUNK=16`, "
+                f"the gateway golden matched "
+                f"{value(correct, 'golden_chunk16_prompts_matched'):.0f}/"
+                f"{value(correct, 'prompts_total'):.0f} prompts and "
+                f"{value(correct, 'golden_chunk16_tokens_compared'):.0f} tokens. "
+                f"The tiny pool forced {value(correct, 'preemptions'):.0f} preemptions and matched "
                 f"{value(correct, 'pressure_matches'):.0f} unpressured outputs. "
                 f"Maximum extend logit difference was {value(correct, 'max_abs_logit_error'):.6g} "
-                f"against a {correct['settings']['fp32_absolute_tolerance']:.0e} limit."
+                f"against a {correct['settings']['fp32_absolute_tolerance']:.0e} limit. "
+                f"The error falls with chunk size ({error_curve}), consistent with FP32 "
+                "summation order, and the limit is not changed after the run."
             ),
             (
                 f"Each mode and concurrency used {prefix['warmup_rounds']} full warmup and "
@@ -704,14 +741,16 @@ def mac_m6(sources: dict) -> str:
             ),
             "### Shared-prefix trace",
             (
-                f"Hit rate counts first admissions that reused at least one full block. "
+                "Request hit rate counts first admissions that reused at least one full block; "
+                "token hit rate divides cached prompt tokens by prompt tokens at first admission. "
                 f"Both modes use chunking and preemption. {link(prefix['trace'], 'Trace JSONL')}"
             ),
             table(
                 (
                     "Concurrency",
                     "Mode",
-                    "Prefix hit rate",
+                    "Request hit rate",
+                    "Token hit rate",
                     "TTFT p50 (ms)",
                     "TTFT p99 (ms)",
                 ),
@@ -723,7 +762,15 @@ def mac_m6(sources: dict) -> str:
                 f"{link(chunked['trace'], 'Trace JSONL')}"
             ),
             table(
-                ("Concurrency", "Mode", "Output tokens/s", "ITL p99 (ms)"), chunk_rows
+                (
+                    "Concurrency",
+                    "Mode",
+                    "Request hit rate",
+                    "Token hit rate",
+                    "Output tokens/s",
+                    "ITL p99 (ms)",
+                ),
+                chunk_rows,
             ),
             commands(
                 {f"results/m6/{name}.json": report for name, report in sources.items()}
