@@ -3,11 +3,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import platform
 import shlex
 import shutil
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from time import monotonic
 
@@ -34,8 +36,42 @@ PINS = {
 }
 DEADLINE_MIN = 180
 MIN_FREE_GB = 30
-HOURLY_USD = 1.09
+HOURLY_USD_VAR = "SPINDLE_GPU_HOURLY_USD"
 CONCURRENCIES = (1, 8, 16, 32)
+
+
+def cuda_arch(raw: str) -> str:
+    first = next((line.strip() for line in raw.splitlines() if line.strip()), "")
+    arch = first.replace(".", "")
+    if not arch.isdigit():
+        raise ValueError(f"invalid compute capability: {raw!r}")
+    return arch
+
+
+def parse_hourly_usd(env: Mapping[str, str], *, dry: bool) -> float | None:
+    raw = (env.get(HOURLY_USD_VAR) or "").strip()
+    if not raw:
+        if dry:
+            return None
+        raise SystemExit(
+            f"{HOURLY_USD_VAR} must be set to a positive USD/hr rate for a real GPU run"
+        )
+    try:
+        rate = float(raw)
+    except ValueError as err:
+        raise SystemExit(f"invalid {HOURLY_USD_VAR}: {raw!r}") from err
+    if not math.isfinite(rate) or rate <= 0:
+        raise SystemExit(f"invalid {HOURLY_USD_VAR}: must be positive, got {raw!r}")
+    return rate
+
+
+def resolve_checkpoint(stage_data: dict, *, dry: bool) -> str:
+    ckpt = stage_data.get("checkpoint")
+    if isinstance(ckpt, str) and ckpt:
+        return ckpt
+    if dry:
+        return "CHECKPOINT_7B"
+    raise SystemExit("checkpoint-7b stage did not produce a checkpoint path")
 
 
 class M9Run(m5_run.Run):
@@ -43,11 +79,12 @@ class M9Run(m5_run.Run):
         self.started = monotonic()
         self.deadline = self.started + DEADLINE_MIN * 60
         self.dry = dry
+        self.env = dict(os.environ)
+        self.env.pop("TRITON_INTERPRET", None)
+        self.hourly_usd = parse_hourly_usd(self.env, dry=dry)
         self.scratch = Path("results/tmp/m9-gpu").absolute()
         self.out = Path.cwd() / "results/m9"
         self.archive = Path.home() / "m9-results.tgz"
-        self.env = dict(os.environ)
-        self.env.pop("TRITON_INTERPRET", None)
         self.env.setdefault("CUDA_VISIBLE_DEVICES", "0")
         self.env.setdefault("HF_HOME", str(Path.home() / ".cache/huggingface"))
         self.version = {**m5_run.EMPTY, "host": platform.platform(), "pins": PINS}
@@ -68,6 +105,7 @@ class M9Run(m5_run.Run):
         self.llama_server = self.llama_dir / "build/bin/llama-server"
         self.llama_venv = self.scratch / "llama-venv/bin/python"
         self.gguf = self.scratch / "qwen2.5-7b.gguf"
+        self.cuda_arch = "CUDA_ARCH"
         self.plan_log: list[tuple[str, int, list[str]]] = []
         if not dry:
             self.out.mkdir(parents=True, exist_ok=True)
@@ -155,6 +193,21 @@ class M9Run(m5_run.Run):
                     .split(", ", 2)
                 )
                 self.version.update(gpu=gpu, driver=driver, gpu_memory=memory)
+            cap = self.process(
+                "gpu-compute-cap",
+                [
+                    "nvidia-smi",
+                    "--query-gpu=compute_cap",
+                    "--format=csv,noheader",
+                ],
+                20,
+            )
+            if cap["status"] != "ok":
+                raise SystemExit(f"failed to read GPU compute_cap: {cap.get('error')}")
+            self.cuda_arch = cuda_arch(
+                (self.scratch / "gpu-compute-cap.log").read_text()
+            )
+            self.version["cuda_arch"] = self.cuda_arch
 
         if not self.dry:
             self.env["UV_PROJECT_ENVIRONMENT"] = str(self.python.parent.parent)
@@ -251,7 +304,7 @@ class M9Run(m5_run.Run):
                     f"rm -rf {shlex.quote(str(self.llama_dir))} && "
                     f"git clone --depth 1 --branch {PINS['llamacpp_tag']} "
                     f"https://github.com/ggml-org/llama.cpp.git {shlex.quote(str(self.llama_dir))} && "
-                    f"cmake -S {shlex.quote(str(self.llama_dir))} -B {shlex.quote(str(self.llama_dir / 'build'))} -DGGML_CUDA=ON && "
+                    f"cmake -S {shlex.quote(str(self.llama_dir))} -B {shlex.quote(str(self.llama_dir / 'build'))} -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES={self.cuda_arch} && "
                     f"cmake --build {shlex.quote(str(self.llama_dir / 'build'))} --target llama-server -j && "
                     f"{shlex.quote(uv)} venv --python 3.12 {shlex.quote(str(self.llama_venv.parent.parent))} && "
                     f"{shlex.quote(uv)} pip install --python {shlex.quote(str(self.llama_venv))} "
@@ -289,20 +342,20 @@ class M9Run(m5_run.Run):
                     self.version[k] = versions[k]
 
         self.run_step(
-            "download-0.5b",
+            "checkpoint-0.5b",
             self._m5("download-0.5b", "checkpoint-0.5b", MODEL_05),
             600,
             model=MODEL_05,
             output=True,
         )
         dl7 = self.run_step(
-            "download-7b",
+            "checkpoint-7b",
             self._m9("download-7b", "checkpoint-7b"),
             900,
             model=MODEL_7,
             output=True,
         )
-        ckpt7 = dl7.get("checkpoint", "CHECKPOINT_7B")
+        ckpt7 = resolve_checkpoint(dl7, dry=self.dry)
         self.run_step(
             "convert-gguf",
             self._m9(
@@ -424,9 +477,14 @@ class M9Run(m5_run.Run):
     def finish_m9(self) -> None:
         if self.dry:
             total_s = sum(sec for _, sec, _ in self.plan_log)
+            rate_str = (
+                f"${self.hourly_usd:.2f}/hr"
+                if self.hourly_usd is not None
+                else f"unset (set {HOURLY_USD_VAR} for a real run)"
+            )
             print(
                 f"M9 dry-run plan: {len(self.plan_log)} stages, global deadline {DEADLINE_MIN} min, "
-                f"nominal stage sum {total_s / 60:.1f} min, disk floor {MIN_FREE_GB} GB, rate ${HOURLY_USD:.2f}/hr"
+                f"nominal stage sum {total_s / 60:.1f} min, disk floor {MIN_FREE_GB} GB, rate {rate_str}"
             )
             print(
                 f"7B model: {MODEL_7['name']}@{MODEL_7['revision']} ({MODEL_7['dtype']})"
@@ -435,6 +493,7 @@ class M9Run(m5_run.Run):
             for i, (name, sec, cmd) in enumerate(self.plan_log, 1):
                 print(f"{i:2d}. [{sec // 60:2d}m] {name}: {shlex.join(cmd)}")
             return
+        assert self.hourly_usd is not None
         for path in self.out.glob("*.json"):
             m5_run.write(path, {**m5_run.read(path), **self.version})
         m5_run.write(
@@ -446,9 +505,10 @@ class M9Run(m5_run.Run):
                 "model": self.model,
                 "stages": self.success,
                 "deadline_minutes": DEADLINE_MIN,
+                "hourly_usd": self.hourly_usd,
                 "elapsed_minutes": (monotonic() - self.started) / 60,
                 "estimated_cost_usd": ((monotonic() - self.started) / 3600)
-                * HOURLY_USD,
+                * self.hourly_usd,
             },
         )
         self.env["COPYFILE_DISABLE"] = "1"
@@ -472,11 +532,11 @@ class M9Run(m5_run.Run):
             for block in iter(lambda: fh.read(1024 * 1024), b""):
                 digest.update(block)
         elapsed_min = (monotonic() - self.started) / 60
-        cost = (elapsed_min / 60) * HOURLY_USD
+        cost = (elapsed_min / 60) * self.hourly_usd
         print(f"SHA256: {digest.hexdigest()}  {self.archive}")
         print(f"SCP: scp ubuntu@GPU_HOST:{self.archive} .")
         print(
-            f"Elapsed: {elapsed_min:.2f} min  Estimated cost: ${cost:.2f} (@ ${HOURLY_USD:.2f}/hr)"
+            f"Elapsed: {elapsed_min:.2f} min  Estimated cost: ${cost:.2f} (@ ${self.hourly_usd:.2f}/hr)"
         )
 
 

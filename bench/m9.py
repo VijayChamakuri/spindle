@@ -521,6 +521,47 @@ async def run_extras_speculative(output: Path) -> None:
     m5_run.write(output, {"speculative_k": 4, "metrics": res})
 
 
+async def collect_profiler(
+    name: str, proc: asyncio.subprocess.Process | None, svg: Path
+) -> tuple[str | None, dict]:
+    if proc is None:
+        return None, {
+            "ok": False,
+            "exit_code": None,
+            "stderr": f"{name} binary not found",
+        }
+    _, err = await proc.communicate()
+    tail = "\n".join(err.decode(errors="replace").splitlines()[-10:])
+    if proc.returncode != 0 or not svg.is_file() or svg.stat().st_size == 0:
+        return None, {"ok": False, "exit_code": proc.returncode, "stderr": tail}
+    return f"results/m9/profile/{svg.name}", {"ok": True, "exit_code": 0}
+
+
+def profile_payload(
+    worker: tuple[str | None, dict],
+    gateway: tuple[str | None, dict],
+    top20: list[dict],
+) -> dict:
+    worker_rel, pyspy_info = worker
+    gateway_rel, fg_info = gateway
+    errors = [
+        f"{tool}: exit={info['exit_code']} {info.get('stderr', '')}".strip()
+        for tool, info in (("py-spy", pyspy_info), ("flamegraph", fg_info))
+        if not info["ok"]
+    ]
+    payload = {
+        "status": "failed" if errors else "ok",
+        "worker_svg": worker_rel,
+        "gateway_svg": gateway_rel,
+        "profilers": {"py_spy": pyspy_info, "flamegraph": fg_info},
+        "cuda_kernels_json": "results/m9/profile/cuda-kernels-top20.json",
+        "top20": top20,
+    }
+    if errors:
+        payload["error"] = "; ".join(errors)
+    return payload
+
+
 async def run_profile_spindle(output: Path) -> None:
     import torch
     from spindle_runner.batched_engine import PagedModelRunner
@@ -559,17 +600,20 @@ async def run_profile_spindle(output: Path) -> None:
             pyspy_bin = shutil.which("py-spy") or str(
                 Path(sys.executable).parent / "py-spy"
             )
-            pyspy = await asyncio.create_subprocess_exec(
-                pyspy_bin,
-                "record",
-                "-o",
-                str(worker_svg),
-                "--pid",
-                str(worker_proc.pid),
-                "--duration",
-                "20",
-                "--nonblocking",
-            )
+            if Path(pyspy_bin).is_file():
+                pyspy = await asyncio.create_subprocess_exec(
+                    pyspy_bin,
+                    "record",
+                    "-o",
+                    str(worker_svg),
+                    "--pid",
+                    str(worker_proc.pid),
+                    "--duration",
+                    "20",
+                    "--nonblocking",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
             fg_bin = shutil.which("flamegraph")
             if fg_bin:
                 rust_fg = await asyncio.create_subprocess_exec(
@@ -581,13 +625,16 @@ async def run_profile_spindle(output: Path) -> None:
                     "--",
                     "sleep",
                     "20",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
                 )
             await measure(
                 client, "/v1/chat/completions", m9_run.MODEL_7["name"], items, 16
             )
-            await pyspy.wait()
-            if rust_fg:
-                await rust_fg.wait()
+            worker_rel, pyspy_info = await collect_profiler("py-spy", pyspy, worker_svg)
+            gateway_rel, fg_info = await collect_profiler(
+                "flamegraph", rust_fg, gateway_svg
+            )
     finally:
         for p in (gw_proc, worker_proc):
             if p and p.returncode is None:
@@ -636,16 +683,7 @@ async def run_profile_spindle(output: Path) -> None:
     m5_run.write(cuda_json, {"top20": top20})
     m5_run.write(
         output,
-        {
-            "worker_svg": "results/m9/profile/worker-pyspy.svg"
-            if worker_svg.exists()
-            else None,
-            "gateway_svg": "results/m9/profile/gateway-flamegraph.svg"
-            if gateway_svg.exists()
-            else None,
-            "cuda_kernels_json": "results/m9/profile/cuda-kernels-top20.json",
-            "top20": top20,
-        },
+        profile_payload((worker_rel, pyspy_info), (gateway_rel, fg_info), top20),
     )
 
 

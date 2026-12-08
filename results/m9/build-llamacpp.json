@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "git_sha": "7dd46c61ce6cc983f254d890655852ba56708913",
+  "git_dirty": false,
+  "mode": "gpu",
+  "gpu": "NVIDIA A10",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "pins": {
+    "uv": "0.13.12",
+    "torch": "2.15.0",
+    "triton": "3.9.0",
+    "ninja": "1.13.2",
+    "flashinfer": "0.7.6.post1",
+    "vllm": "0.34.0",
+    "llamacpp_tag": "b13065",
+    "llamacpp_sha": "5bc3f57a4c96b5dc1e3537404643a969db190c2e",
+    "py_spy": "0.4.4",
+    "flamegraph": "0.6.15"
+  },
+  "gpu_memory": "23028 MiB",
+  "command": "bash scripts/gpu_m9.sh",
+  "stage_command": "bash -c 'rm -rf /home/ubuntu/spindle/results/tmp/m9-gpu/llama.cpp && git clone --depth 1 --branch b13065 https://github.com/ggml-org/llama.cpp.git /home/ubuntu/spindle/results/tmp/m9-gpu/llama.cpp && cmake -S /home/ubuntu/spindle/results/tmp/m9-gpu/llama.cpp -B /home/ubuntu/spindle/results/tmp/m9-gpu/llama.cpp/build -DGGML_CUDA=ON && cmake --build /home/ubuntu/spindle/results/tmp/m9-gpu/llama.cpp/build --target llama-server -j && /home/ubuntu/spindle/results/tmp/m9-gpu/bin/uv venv --python 3.12 /home/ubuntu/spindle/results/tmp/m9-gpu/llama-venv && /home/ubuntu/spindle/results/tmp/m9-gpu/bin/uv pip install --python /home/ubuntu/spindle/results/tmp/m9-gpu/llama-venv/bin/python -r /home/ubuntu/spindle/results/tmp/m9-gpu/llama.cpp/requirements/requirements-convert_hf_to_gguf.txt'",
+  "model": {
+    "name": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "dtype": "bfloat16"
+  },
+  "status": "failed",
+  "error": "Timed out. CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_8.cu.o\n[ 53%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_64-ncols2_1.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n[ 53%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_2.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_4.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_8.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-q4_0-q4_0.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-q8_0-q8_0.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-bf16-bf16.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-f8_e4m3-f8_e4m3.cu.o\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\nnvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).\n-- UI: embedded 296 assets\n[ 55%] Built target llama-ui-assets\n[ 55%] Building CXX object ui/apps/chat/CMakeFiles/llama-ui.dir/ui.cpp.o\n[ 55%] Linking CXX static library libllama-ui.a\n[ 55%] Built target llama-ui\n[ 55%] Linking CXX shared library ../../bin/libggml-cpu.so\n[ 55%] Built target ggml-cpu\n[ 55%] Linking CXX static library libcpp-httplib.a\n[ 55%] Built target cpp-httplib\n",
+  "vllm_version": "0.34.0",
+  "flashinfer_version": "0.7.6.post1",
+  "ninja_version": "1.13.2"
+}

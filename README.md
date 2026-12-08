@@ -4,14 +4,16 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M9a (GPU comparison harness, regression gate, profiler tooling).**
-Built and dry-ran on Mac ($0, no rental): unattended A6000 script
-(`scripts/gpu_m9.sh`) covering HF generate, Spindle Rust, vLLM (`0.34.0`), and
-llama.cpp (`b13065`) on pinned `Qwen/Qwen2.5-7B-Instruct` (`a09a354`), Spindle 7B
-extras and `py-spy`/Rust/`torch.profiler` tooling, M9 `BENCHMARKS.md` renderer,
-and `$0` CI regression gate (`scripts/bench_gate.py` + `workflow_dispatch`
-tarball workflow). M9b runs the rented A6000 session and publishes GPU results.
-[ADR 0011](docs/adr/0011-m9-gpu-comparison-and-gate.md) · [GPU runbook](bench/README.md#rented-gpu-comparison-runbook-m9)
+**M9 (NVIDIA A10 24 GB four-engine comparison, harness fixes, regression gate).**
+Benchmarked `Qwen/Qwen2.5-7B-Instruct` (bf16) at commit `7dd46c6` against HF
+generate, vLLM (`0.34.0`), and llama.cpp (`b13065`) on a rented NVIDIA A10 24 GB
+(with manual reruns recorded in `results/m9/manual-rerun.json`). 0.5B FP32 golden
+passed `20/20` (`861/861`); 7B BF16 golden missed at `14/20`. Spindle Rust reached
+`29.82 / 196.78 / 340.45 / 526.51` tok/s at c1/c8/c16/c32 (`6.944x` HF at c8),
+slower than vLLM at every concurrency (`0.974x` to `0.638x`), and Triton paged
+decode was slower than SDPA flash (`12/12`) and FlashInfer (`11/12`). Seeded the
+A10-only `results/baseline/m9` regression gate and fixed four harness bugs.
+[A10 M9 benchmarks](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) · [ADR 0012](docs/adr/0012-m9b-a10-comparison.md) · [GPU runbook](bench/README.md#rented-gpu-comparison-runbook-m9)
 
 **M8 (multi-LoRA hot swap, tool calling, embeddings, API fuzzing, graceful shutdown).**
 All M8 stop-rule checks passed on Mac CPU (`47bf1cf`, `git_dirty: false`):
@@ -170,9 +172,10 @@ All ports bind to 127.0.0.1 and can be overridden from `.env` (see [.env.example
 
 ## Results
 
-The report links raw results and reproduction commands for the Mac baselines
-and the A6000 kernel comparisons, goldens, and HTTP sweeps.
-[BENCHMARKS.md](BENCHMARKS.md)
+The report links raw results and reproduction commands for the Mac baselines,
+the M5 A6000 kernel and HTTP sweeps, and the M9 NVIDIA A10 24 GB four-engine
+comparison.
+[BENCHMARKS.md](BENCHMARKS.md) · [M9 A10 comparison](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb)
 
 ## How it is built
 
