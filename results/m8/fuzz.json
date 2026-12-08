@@ -30,12 +30,12 @@
     "uvicorn": "0.56.0"
   },
   "model": {
-    "name": "Qwen/Qwen2.5-0.5B-Instruct",
-    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
-    "dtype": "float32",
-    "license": "apache-2.0"
+    "name": "spindle-fake",
+    "revision": null,
+    "dtype": "fake",
+    "license": null
   },
-  "dtype": "float32",
+  "dtype": "fake",
   "swap_before": {
     "page_size_bytes": 16384,
     "pages_free": 145255,

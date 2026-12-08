@@ -530,7 +530,16 @@ async def bench_lora(
 
 
 async def bench_fuzz(sha: str, dirty: bool, adapter_dir: Path) -> tuple[dict, dict]:
-    common = stamp("m8_fuzz", sha, dirty)
+    common = {
+        **stamp("m8_fuzz", sha, dirty),
+        "model": {
+            "name": "spindle-fake",
+            "revision": None,
+            "dtype": "fake",
+            "license": None,
+        },
+        "dtype": "fake",
+    }
     swap_before = memory_snapshot()
     env = {
         "SPINDLE_PROVIDERS": "fake",
