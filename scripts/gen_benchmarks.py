@@ -871,7 +871,7 @@ def mac_m7(sources: dict) -> str:
         (
             f"## M7 Mac ({mac_label(spec)})",
             (
-                f"**Stop rule {'passed' if passed else 'missed'}.** M7 ran on Gemini 4 Neon. "
+                f"**Stop rule {'passed' if passed else 'missed'}.** "
                 f"Measured back to back on `spindle-rust` at `{spec['git_sha'][:7]}` with "
                 f"{spec['warmup_rounds']} warmup and {spec['runs']} measured runs per mode "
                 f"({spec['settings']['max_new_tokens']}-token cap). "

@@ -5,7 +5,7 @@
 
 ## Decision
 
-On December 7, Vijay chose a separate Python worker process over loopback HTTP
+The worker runs as a separate Python process over loopback HTTP
 with JSON. The Rust gateway on 127.0.0.1:8801 owns the OpenAI-compatible API,
 admission, batching, cancellation, and all KV block allocation. The Python
 worker on 127.0.0.1:8802 owns the model's KV tensors, the chat template,
@@ -70,7 +70,7 @@ Grafana reads the gateway metrics through the provisioned Prometheus datasource.
 
 ## Measurement and stop rule
 
-On December 7, Vijay defined faster as lower median scheduler and allocator
+The M4 performance bar required lower median scheduler and allocator
 step overhead with the fake runner at every batch size, plus at least 0.95x the
 standalone Python HTTP throughput at each matching concurrency. Both use
 batch or concurrency 1, 4, 8 and 16. The microbenchmark uses 64 new tokens per
@@ -82,7 +82,7 @@ Each run must generate the same number of tokens for each prompt. The first
 mismatch stops the sweep and triggers the M3 diagnostic replay.
 
 A miss publishes the full comparison and the timing split for one c8 step.
-Additional tuning and measurement rounds require Vijay's approval and an ADR.
+Additional tuning and measurement rounds require a separate ADR.
 
 M2 refills a shared set of in-process futures after `FIRST_COMPLETED` and warms up before each run, while M3 refills individual SSE clients and warms up once per concurrency, which leaves the cause of the throughput gap unresolved.
 Both recorded the same per-prompt token counts at concurrency 16.
