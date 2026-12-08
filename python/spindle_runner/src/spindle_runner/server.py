@@ -96,6 +96,7 @@ class ChatRequest:
     tools: list[dict[str, Any]] | None = None
     tool_choice: str | dict[str, Any] = "none"
     tool_schemas: list[dict[str, Any]] | None = None
+    ignore_eos: bool = False
 
 
 def _is_number(v: Any) -> bool:
@@ -355,6 +356,10 @@ def parse_chat_request(body: Any) -> ChatRequest:
             "response_format", "cannot combine json_schema response_format with forced tool_choice"
         )
 
+    ignore_eos = body.get("ignore_eos")
+    if ignore_eos is not None and not isinstance(ignore_eos, bool):
+        raise _bad("ignore_eos", "'ignore_eos' must be a boolean")
+
     return ChatRequest(
         model,
         parsed,
@@ -366,6 +371,7 @@ def parse_chat_request(body: Any) -> ChatRequest:
         tools,
         tool_mode,
         tool_schemas,
+        ignore_eos is True,
     )
 
 

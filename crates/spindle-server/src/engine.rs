@@ -63,6 +63,7 @@ struct Caller {
     json_schema: Option<Value>,
     tool_schemas: Option<Vec<Value>>,
     adapter: Option<String>,
+    ignore_eos: bool,
 }
 
 struct AdapterState {
@@ -188,6 +189,7 @@ impl Engine {
                 json_schema: prepared.json_schema,
                 tool_schemas: prepared.tool_schemas,
                 adapter: prepared.adapter,
+                ignore_eos: prepared.ignore_eos,
             },
             accepted,
         };
@@ -430,6 +432,7 @@ impl Owner {
                     json_schema,
                     tool_schemas,
                     adapter: caller.adapter.clone(),
+                    ignore_eos: caller.ignore_eos,
                 }
             })
             .collect();
