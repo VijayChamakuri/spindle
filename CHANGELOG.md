@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.0]
+
+- **Sampling (M10):** `/v1/chat/completions` accepts `temperature` (0 to 2), `top_p` (greater than 0, at most 1), and an integer `seed`, with a per-request `torch.Generator` in the worker. Greedy stays the default and is unchanged: Mac CPU (Apple M2, 0.5B fp32, `0cba6c0`) golden `20/20` (`861` tokens). Constrained decoding masks first, then samples. Sampled requests get no speculative draft. **Miss:** c8 sampled throughput `26.73` vs greedy `41.33` tok/s, `0.647x` against a `0.90x` target. [ADR 0013](docs/adr/0013-m10-sampling.md) · [M10 Mac](BENCHMARKS.md#m10-mac-sampling-mac-cpu-apple-m2-float32)
+
 ## [0.1.0]
 
 ### Core engine

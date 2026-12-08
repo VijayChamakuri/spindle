@@ -1,6 +1,6 @@
 [project]
 name = "spindle-runner"
-version = "0.1.0"
+version = "0.2.0"
 description = "Spindle model runner: Python reference engine and OpenAI-style server."
 authors = [{ name = "Vijay Chamakuri" }]
 license = "MIT"
