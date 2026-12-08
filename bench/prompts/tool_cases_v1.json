@@ -1,0 +1,115 @@
+[
+  {
+    "id": "tool_auto_weather",
+    "mode": "auto",
+    "messages": [{"role": "user", "content": "What is the weather in Paris? Call get_weather."}],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather for a city.",
+          "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "tool_choice": "auto"
+  },
+  {
+    "id": "tool_none_weather",
+    "mode": "none",
+    "messages": [{"role": "user", "content": "What is the weather in Paris?"}],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather for a city.",
+          "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "tool_choice": "none"
+  },
+  {
+    "id": "tool_required_multi",
+    "mode": "required",
+    "messages": [{"role": "user", "content": "Add 12 and 30."}],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get weather for a city.",
+          "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "add_numbers",
+          "description": "Add two integers.",
+          "parameters": {
+            "type": "object",
+            "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+            "required": ["a", "b"],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "tool_choice": "required"
+  },
+  {
+    "id": "tool_named_weather",
+    "mode": "named",
+    "messages": [{"role": "user", "content": "Check weather in Tokyo in celsius."}],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get weather for a city.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {"type": "string"},
+              "unit": {"enum": ["celsius", "fahrenheit"]}
+            },
+            "required": ["city", "unit"],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "add_numbers",
+          "description": "Add two integers.",
+          "parameters": {
+            "type": "object",
+            "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+            "required": ["a", "b"],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "tool_choice": {"type": "function", "function": {"name": "get_weather"}}
+  }
+]

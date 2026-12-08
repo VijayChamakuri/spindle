@@ -262,6 +262,26 @@ async def observability(client: httpx.AsyncClient) -> None:
     )
 
 
+async def corpus_replay(client: httpx.AsyncClient) -> None:
+    files = sorted((ROOT / "fuzz" / "corpus").glob("*.json"))
+    assert files, "fuzz/corpus is empty"
+    for path in files:
+        case = json.loads(path.read_text("utf-8"))
+        kwargs: dict[str, object] = {}
+        if "body_raw" in case:
+            kwargs["content"] = case["body_raw"]
+            kwargs["headers"] = {"Content-Type": "application/json"}
+        elif "body" in case:
+            kwargs["json"] = case["body"]
+        resp = await client.request(
+            case["method"], GATEWAY + case["path"], timeout=30, **kwargs
+        )
+        assert resp.status_code < 500, (
+            f"{path.name}: HTTP {resp.status_code} {resp.text}"
+        )
+    print(f"Fuzz corpus replay passed ({len(files)} cases, 0 5xx)")
+
+
 async def main(binary: str, check_grafana: bool) -> None:
     async with (
         httpx.AsyncClient(timeout=10, trust_env=False) as client,
@@ -270,21 +290,29 @@ async def main(binary: str, check_grafana: bool) -> None:
     ):
         await ordinary_requests(client)
         await queue_and_disconnect(client)
+        await corpus_replay(client)
         if check_grafana:
             await observability(client)
         async with client.stream(
-            "POST", CHAT, json={**BODY, "max_tokens": 256}
+            "POST", CHAT, json={**BODY, "max_tokens": 8}
         ) as response:
             response.raise_for_status()
             frames = sse_data(response)
             await anext(frames)
+            await anext(frames)
             gateway.terminate()
-            # The stream closes with a terminal error on shutdown.
-            assert any(
-                "server_error" in frame for frame in [frame async for frame in frames]
-            )
-        assert await asyncio.wait_for(gateway.wait(), 5) == 0
-        print("SIGTERM settles an active stream and the gateway exits cleanly")
+            async with asyncio.timeout(5):
+                while True:
+                    probe = await client.post(
+                        CHAT, json={**BODY, "stream": False, "max_tokens": 2}
+                    )
+                    if probe.status_code == 503:
+                        break
+                    await asyncio.sleep(0.01)
+            rest = [frame async for frame in frames]
+            assert rest[-1] == "[DONE]", rest
+        assert await asyncio.wait_for(gateway.wait(), 10) == 0
+        print("SIGTERM stops admission (503), completes in-flight stream, and exits 0")
 
     async with (
         httpx.AsyncClient(timeout=10, trust_env=False) as client,

@@ -30,6 +30,8 @@ pub(crate) struct WorkerHealth {
     pub weight_bytes: u64,
     #[serde(default)]
     pub speculative: String,
+    #[serde(default)]
+    pub adapters: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -39,6 +41,14 @@ pub(crate) struct Prepared {
     pub stop: Vec<String>,
     #[serde(default)]
     pub json_schema: Option<Value>,
+    #[serde(default)]
+    pub tool_schemas: Option<Vec<Value>>,
+    #[serde(default)]
+    pub tool_mode: String,
+    #[serde(default)]
+    pub tool_names: Vec<String>,
+    #[serde(default)]
+    pub adapter: Option<String>,
 }
 
 pub(crate) enum PrepareError {
@@ -53,6 +63,10 @@ pub(crate) struct ExtendEntry {
     pub stop: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub json_schema: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_schemas: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -109,14 +123,11 @@ impl Worker {
             .await
     }
 
-    pub async fn prepare(&self, chat: &Value) -> Result<Prepared, PrepareError> {
-        let response = self
-            .client
-            .post(self.url("/prepare"))
-            .json(chat)
-            .send()
-            .await
-            .map_err(|_| PrepareError::Unavailable)?;
+    async fn call_json<T: serde::de::DeserializeOwned>(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<T, PrepareError> {
+        let response = req.send().await.map_err(|_| PrepareError::Unavailable)?;
         let status = response.status();
         if status.is_client_error() {
             let error: Value = response
@@ -130,6 +141,30 @@ impl Worker {
             return response.json().await.map_err(|_| PrepareError::Unavailable);
         }
         Err(PrepareError::Unavailable)
+    }
+
+    pub async fn prepare(&self, chat: &Value) -> Result<Prepared, PrepareError> {
+        self.call_json(self.client.post(self.url("/prepare")).json(chat))
+            .await
+    }
+
+    pub async fn load_adapter(&self, body: &Value) -> Result<Value, PrepareError> {
+        self.call_json(self.client.post(self.url("/adapters")).json(body))
+            .await
+    }
+
+    pub async fn unload_adapter(&self, name: &str) -> Result<Value, PrepareError> {
+        let mut url = self.base.clone();
+        url.path_segments_mut()
+            .expect("validated HTTP base URL")
+            .clear()
+            .extend(["adapters", name]);
+        self.call_json(self.client.delete(url)).await
+    }
+
+    pub async fn embeddings(&self, body: &Value) -> Result<Value, PrepareError> {
+        self.call_json(self.client.post(self.url("/embeddings")).json(body))
+            .await
     }
 
     pub async fn step(&self, step: &WorkerStep<'_>) -> Result<StepOutput, reqwest::Error> {

@@ -69,6 +69,8 @@ pub struct Config {
     pub prefix_cache: bool,
     pub prefill_chunk: usize,
     pub speculative: Option<String>,
+    pub weights: Option<String>,
+    pub lora_dir: Option<String>,
 }
 
 /// A configuration variable held a value that could not be parsed.
@@ -274,6 +276,25 @@ impl Config {
             "one of \"off\", \"ngram\", or \"draft\"",
             |s| matches!(s, "off" | "ngram" | "draft").then(|| s.to_owned()),
         )?;
+        let weights = parse_var(
+            &lookup,
+            "SPINDLE_WEIGHTS",
+            "one of \"fp32\", \"int8\", or \"int4\"",
+            |s| matches!(s, "fp32" | "int8" | "int4").then(|| s.to_owned()),
+        )?;
+        let lora_dir = parse_var(&lookup, "SPINDLE_LORA_DIR", "a directory path", |s| {
+            Some(s.to_owned())
+        })?;
+        if lora_dir.is_some()
+            && (speculative.as_deref().is_some_and(|s| s != "off")
+                || weights.as_deref().is_some_and(|w| w != "fp32"))
+        {
+            return Err(ConfigError::new(
+                "SPINDLE_LORA_DIR",
+                "SPINDLE_SPECULATIVE=off and SPINDLE_WEIGHTS=fp32 when LoRA is enabled",
+                lora_dir.as_deref().unwrap_or_default(),
+            ));
+        }
 
         Ok(Self {
             bind_addr,
@@ -289,6 +310,8 @@ impl Config {
             prefix_cache,
             prefill_chunk,
             speculative,
+            weights,
+            lora_dir,
         })
     }
 
@@ -409,5 +432,27 @@ mod tests {
         for name in ["SPINDLE_GATEWAY_PORT", "SPINDLE_LOG"] {
             assert!(!is_secret_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn lora_rejects_speculative_and_quantized_weights() {
+        let err = Config::from_map(&map(&[
+            ("SPINDLE_LORA_DIR", "/tmp/adapters"),
+            ("SPINDLE_SPECULATIVE", "ngram"),
+        ]))
+        .unwrap_err();
+        assert_eq!(err.var, "SPINDLE_LORA_DIR");
+        let err = Config::from_map(&map(&[
+            ("SPINDLE_LORA_DIR", "/tmp/adapters"),
+            ("SPINDLE_WEIGHTS", "int8"),
+        ]))
+        .unwrap_err();
+        assert_eq!(err.var, "SPINDLE_LORA_DIR");
+        assert!(Config::from_map(&map(&[
+            ("SPINDLE_LORA_DIR", "/tmp/adapters"),
+            ("SPINDLE_SPECULATIVE", "off"),
+            ("SPINDLE_WEIGHTS", "fp32"),
+        ]))
+        .is_ok());
     }
 }
