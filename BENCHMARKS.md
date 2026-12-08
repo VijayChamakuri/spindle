@@ -255,3 +255,46 @@ Commands from the repository root and their output files.
 - [latency-gpu-hf-generate](results/m5/latency-gpu-hf-generate.json) · `bash scripts/gpu_m5.sh` · [raw samples](results/m5/latency-gpu-hf-generate-samples.json)
 - [latency-gpu-spindle-python-graphs-off](results/m5/latency-gpu-spindle-python-graphs-off.json) · `bash scripts/gpu_m5.sh` · [raw samples](results/m5/latency-gpu-spindle-python-graphs-off-samples.json)
 - [stop-rule](results/m5/stop-rule.json) · `bash scripts/gpu_m5.sh` · raw samples are in the same file
+
+## M6 Mac (Mac CPU, Apple M2, float32)
+
+**Overall stop rule missed.** The c16 throughput check passed at 1.108x the all-off control against a 0.95x floor. The control runs the Rust gateway and worker at `fb96c54`.
+
+The FP32 gateway golden matched 20/20 prompts and returned 861 tokens. The tiny pool forced 38 preemptions and matched 20 unpressured outputs. Maximum extend logit difference was 0.000804424 against a 1e-04 limit.
+
+Each mode and concurrency used 1 full warmup and 3 measured runs with a 64-token cap. Cells report the median (min / max). TTFT uses localhost SSE timestamps from client dispatch. Raw samples include swap use before and after every run.
+
+### Shared-prefix trace
+
+Hit rate counts first admissions that reused at least one full block. Both modes use chunking and preemption. [Trace JSONL](bench/prompts/shared_prefix_v1.jsonl)
+
+| Concurrency | Mode | Prefix hit rate | TTFT p50 (ms) | TTFT p99 (ms) |
+| --- | --- | --- | --- | --- |
+| 1 | cache-on | 100.0% (100.0% / 100.0%) | 103.39 (102.41 / 103.40) | 110.15 (108.92 / 128.77) |
+| 1 | cache-off | 0.0% (0.0% / 0.0%) | 527.54 (498.47 / 558.06) | 1557.88 (1320.10 / 1611.05) |
+| 8 | cache-on | 100.0% (100.0% / 100.0%) | 848.51 (845.03 / 851.19) | 890.54 (878.89 / 937.39) |
+| 8 | cache-off | 0.0% (0.0% / 0.0%) | 4323.85 (4126.11 / 4489.95) | 5686.82 (5368.72 / 8089.85) |
+| 16 | cache-on | 100.0% (100.0% / 100.0%) | 1658.29 (1642.31 / 1669.61) | 1804.99 (1745.39 / 1828.91) |
+| 16 | cache-off | 0.0% (0.0% / 0.0%) | 11355.30 (10614.81 / 12920.57) | 19058.51 (14166.42 / 19774.83) |
+
+### Throughput trace
+
+Both all-on and chunk-off use prefix caching and preemption. [Trace JSONL](bench/prompts/throughput_v1.jsonl)
+
+| Concurrency | Mode | Output tokens/s | ITL p99 (ms) |
+| --- | --- | --- | --- |
+| 1 | all-on | 18.61 (17.35 / 20.79) | 127.05 (64.17 / 163.21) |
+| 1 | chunk-off | 21.30 (21.04 / 21.40) | 56.55 (54.68 / 61.38) |
+| 1 | all-off | 18.44 (17.31 / 19.50) | 117.42 (107.94 / 190.78) |
+| 8 | all-on | 45.75 (43.94 / 47.36) | 398.39 (372.41 / 489.41) |
+| 8 | chunk-off | 50.36 (50.24 / 51.03) | 236.07 (230.83 / 236.75) |
+| 8 | all-off | 37.32 (37.13 / 45.69) | 649.45 (467.24 / 876.95) |
+| 16 | all-on | 76.22 (65.67 / 76.51) | 467.70 (304.51 / 724.15) |
+| 16 | chunk-off | 64.88 (35.28 / 65.34) | 883.54 (846.35 / 1782.57) |
+| 16 | all-off | 68.77 (63.62 / 69.60) | 626.47 (426.70 / 645.34) |
+
+Commands from the repository root and their output files.
+
+- [correctness](results/m6/correctness.json) · `uv run --project python/spindle_runner python bench/m6.py` · [raw samples](results/m6/correctness-samples.json)
+- [prefix-cache](results/m6/prefix-cache.json) · `uv run --project python/spindle_runner python bench/m6.py` · [raw samples](results/m6/prefix-cache-samples.json)
+- [chunked-prefill](results/m6/chunked-prefill.json) · `uv run --project python/spindle_runner python bench/m6.py` · [raw samples](results/m6/chunked-prefill-samples.json)
