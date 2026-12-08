@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "benchmark": "m6",
+  "engine": "spindle-rust",
+  "command": "uv run --project python/spindle_runner python bench/m6.py",
+  "git_sha": "12f6ac629ef434432b015de3da2302508fc84fd6",
+  "git_dirty": false,
+  "started_at": "2026-12-08T01:34:42Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    },
+    "httpx": "0.29.0",
+    "uvicorn": "0.56.0"
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "trace": "bench/prompts/golden_v1.jsonl",
+  "concurrency": 20,
+  "warmup_requests": 0,
+  "runs": 1,
+  "settings": {
+    "prefix_cache": true,
+    "prefill_chunk": 512,
+    "recompute_preemption": true,
+    "kv_block_size": 16,
+    "kv_num_blocks": 1024,
+    "pressured_kv_num_blocks": 10,
+    "max_new_tokens": 64,
+    "max_batch_size": 16,
+    "fp32_absolute_tolerance": 0.0001
+  },
+  "raw_samples_path": "results/m6/correctness-samples.json",
+  "checks": {
+    "golden": true,
+    "preemption": true,
+    "chunk_equivalence": false,
+    "golden_chunk16": true
+  },
+  "metrics": {
+    "prompts_total": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "golden_matches": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "tokens_compared": {
+      "value": 861,
+      "unit": "tokens",
+      "spread": {
+        "min": 861,
+        "median": 861,
+        "max": 861
+      }
+    },
+    "pressure_matches": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "preemptions": {
+      "value": 38,
+      "unit": "sequences",
+      "spread": {
+        "min": 38,
+        "median": 38,
+        "max": 38
+      }
+    },
+    "max_abs_logit_error": {
+      "value": 0.0008044242858886719,
+      "unit": "logit",
+      "spread": {
+        "min": 0.0008044242858886719,
+        "median": 0.0008044242858886719,
+        "max": 0.0008044242858886719
+      }
+    },
+    "golden_chunk16_prompts_matched": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "golden_chunk16_tokens_compared": {
+      "value": 861,
+      "unit": "tokens",
+      "spread": {
+        "min": 861,
+        "median": 861,
+        "max": 861
+      }
+    }
+  },
+  "golden_chunk16_run": {
+    "schema_version": 1,
+    "benchmark": "m6",
+    "engine": "spindle-rust",
+    "command": "uv run --project python/spindle_runner python bench/m6.py --refresh",
+    "git_sha": "9feebb840983fb64b83512fc634333c812e19205",
+    "git_dirty": false,
+    "started_at": "2026-12-08T02:39:16Z",
+    "hardware": {
+      "kind": "mac",
+      "model": "Mac14,2",
+      "cpu": "Apple M2",
+      "gpu": null,
+      "memory_gb": 8.0,
+      "driver": null,
+      "os": "macOS 27.3 (arm64)"
+    },
+    "software": {
+      "python": "3.12.15",
+      "torch": "2.15.0",
+      "transformers": "5.27.0",
+      "rust": "1.100.1",
+      "engines": {
+        "spindle_runner": "0.0.0",
+        "transformers": "5.27.0",
+        "safetensors": "0.8.0",
+        "huggingface_hub": "2.6.0"
+      },
+      "httpx": "0.29.0",
+      "uvicorn": "0.56.0"
+    },
+    "model": {
+      "name": "Qwen/Qwen2.5-0.5B-Instruct",
+      "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+      "dtype": "float32",
+      "license": "apache-2.0"
+    },
+    "settings": {
+      "prefix_cache": true,
+      "prefill_chunk": 16,
+      "recompute_preemption": true,
+      "kv_block_size": 16,
+      "kv_num_blocks": 1024,
+      "pressured_kv_num_blocks": 10,
+      "max_new_tokens": 64,
+      "max_batch_size": 16,
+      "fp32_absolute_tolerance": 0.0001
+    },
+    "reference_path": "results/m2/golden-batched-mac-cpu-samples.json"
+  }
+}

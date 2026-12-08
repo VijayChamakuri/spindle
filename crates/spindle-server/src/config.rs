@@ -66,6 +66,8 @@ pub struct Config {
     pub max_batch: usize,
     pub max_queue: usize,
     pub capture_steps: bool,
+    pub prefix_cache: bool,
+    pub prefill_chunk: usize,
 }
 
 /// A configuration variable held a value that could not be parsed.
@@ -248,12 +250,23 @@ impl Config {
             64,
             100_000,
         )?;
-        let capture_steps = parse_var(&lookup, "SPINDLE_CAPTURE_STEPS", "0 or 1", |s| match s {
-            "0" => Some(false),
-            "1" => Some(true),
-            _ => None,
-        })?
-        .unwrap_or(false);
+        let switch = |var, default| {
+            parse_var(&lookup, var, "0 or 1", |s| match s {
+                "0" => Some(false),
+                "1" => Some(true),
+                _ => None,
+            })
+            .map(|value| value.unwrap_or(default))
+        };
+        let capture_steps = switch("SPINDLE_CAPTURE_STEPS", false)?;
+        let prefix_cache = switch("SPINDLE_PREFIX_CACHE", true)?;
+        let prefill_chunk = parse_var(
+            &lookup,
+            "SPINDLE_PREFILL_CHUNK",
+            "a nonnegative integer (0 disables chunking)",
+            |s| s.parse::<usize>().ok(),
+        )?
+        .unwrap_or(512);
 
         Ok(Self {
             bind_addr,
@@ -266,6 +279,8 @@ impl Config {
             max_batch,
             max_queue,
             capture_steps,
+            prefix_cache,
+            prefill_chunk,
         })
     }
 

@@ -1,5 +1,3 @@
-"""Loopback HTTP model worker. Every KV position comes from a gateway block table."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -24,9 +22,11 @@ from spindle_runner.streaming import CompletionText, first_stop
 from spindle_runner.tokenizer import FakeTokenizer
 
 
-class Prefill(BaseModel):
+class Extend(BaseModel):
     id: int
-    prompt: list[int] = Field(min_length=1)
+    tokens: list[int] = Field(min_length=1)
+    position: int = Field(ge=0)
+    sample: bool
     blocks: list[int]
     max_new_tokens: int = Field(ge=1)
     stop: list[str]
@@ -41,7 +41,7 @@ class Decode(BaseModel):
 
 class Step(BaseModel):
     session: str
-    prefill: list[Prefill] = Field(default_factory=list)
+    extend: list[Extend] = Field(default_factory=list)
     decode: list[Decode] = Field(default_factory=list)
     drop: list[int] = Field(default_factory=list)
 
@@ -114,21 +114,6 @@ class ModelWorker:
             start = perf_counter_ns()
             tokens = []
             self.validate_blocks(batch)
-            for entry in batch.prefill:
-                if entry.id in self.completions:
-                    raise APIError(400, "duplicate prefill", param="prefill")
-                decoder = self.tokenizer.incremental_decoder()
-                codec = CompletionText(decoder, entry.stop) if decoder is not None else None
-                self.completions[entry.id] = Completion(
-                    codec, entry.stop, entry.max_new_tokens, len(entry.prompt)
-                )
-                if self.model_runner is None:
-                    token = (entry.prompt[-1] + 1) % FAKE_VOCAB
-                else:
-                    segment = Segment(entry.id, 0, len(entry.prompt), entry.blocks)
-                    token = self.model_runner.prefill_tokens(entry.prompt, segment)
-                tokens.append(self.accept(entry.id, token))
-
             if batch.decode:
                 for entry in batch.decode:
                     state = self.completions.get(entry.id)
@@ -150,31 +135,50 @@ class ModelWorker:
                 for entry, token in zip(batch.decode, output, strict=True):
                     self.completions[entry.id].position += 1
                     tokens.append(self.accept(entry.id, token))
+            for entry in batch.extend:
+                end = entry.position + len(entry.tokens)
+                if self.model_runner is None:
+                    token = (entry.tokens[-1] + 1) % FAKE_VOCAB
+                else:
+                    segment = Segment(entry.id, entry.position, len(entry.tokens), entry.blocks)
+                    token = self.model_runner.prefill_tokens(entry.tokens, segment)
+                if entry.sample:
+                    if entry.id in self.completions:
+                        raise APIError(400, "duplicate prefill", param="extend")
+                    decoder = self.tokenizer.incremental_decoder()
+                    codec = CompletionText(decoder, entry.stop) if decoder is not None else None
+                    self.completions[entry.id] = Completion(
+                        codec, entry.stop, entry.max_new_tokens, end
+                    )
+                    tokens.append(self.accept(entry.id, token))
             compute_ns = perf_counter_ns() - start
             self.compute.observe(compute_ns / 1e9)
             self.metrics.tokens.inc(len(tokens))
-            self.metrics.batch_size.observe(len({e.id for e in [*batch.prefill, *batch.decode]}))
+            self.metrics.batch_size.observe(len(batch.decode) + len(batch.extend))
             return {"tokens": tokens, "compute_ns": compute_ns}
 
     def validate_blocks(self, batch: Step) -> None:
-        # Only the gateway manages ownership. Reject malformed table shapes before
-        # passing indices to PyTorch.
-        prefill = [(e.id, len(e.prompt), e.blocks) for e in batch.prefill]
-        decode = [(e.id, e.position + 1, e.blocks) for e in batch.decode]
-        for phase in (prefill, decode):
-            ids: set[int] = set()
-            blocks: set[int] = set()
-            for rid, live, table in phase:
-                if (
-                    rid in ids
-                    or len(table) != blocks_needed(live, self.cfg.kv_block_size)
-                    or any(block < 0 or block >= self.cfg.kv_num_blocks for block in table)
-                    or len(set(table)) != len(table)
-                    or blocks.intersection(table)
-                ):
-                    raise APIError(400, "invalid KV block table", param="blocks")
-                ids.add(rid)
-                blocks.update(table)
+        entries = [(e.id, e.position, 1, e.blocks) for e in batch.decode]
+        entries += [(e.id, e.position, len(e.tokens), e.blocks) for e in batch.extend]
+        ids: set[int] = set()
+        reads: set[int] = set()
+        writes: set[int] = set()
+        size = self.cfg.kv_block_size
+        for rid, start, count, table in entries:
+            read = table[: start // size]
+            write = table[start // size :]
+            if (
+                rid in ids
+                or len(table) != blocks_needed(start + count, size)
+                or any(block < 0 or block >= self.cfg.kv_num_blocks for block in table)
+                or len(set(table)) != len(table)
+                or writes.intersection(table)
+                or reads.intersection(write)
+            ):
+                raise APIError(400, "invalid KV block table", param="blocks")
+            ids.add(rid)
+            reads.update(read)
+            writes.update(write)
 
     def accept(self, rid: int, token: int) -> dict:
         state = self.completions[rid]
@@ -233,7 +237,6 @@ def create_worker_app(worker: ModelWorker) -> FastAPI:
             body = await request.json()
         except ValueError as err:
             raise APIError(400, "request body must be valid JSON", param="body") from err
-        # Both preparation and model computation leave the ASGI loop free to serve health.
         from starlette.concurrency import run_in_threadpool
 
         return await run_in_threadpool(worker.prepare, body)
