@@ -26,12 +26,21 @@ KV_BLOCK_SIZE_VAR = "SPINDLE_KV_BLOCK_SIZE"
 KV_NUM_BLOCKS_VAR = "SPINDLE_KV_NUM_BLOCKS"
 MAX_BATCH_SIZE_VAR = "SPINDLE_MAX_BATCH_SIZE"
 MAX_QUEUE_VAR = "SPINDLE_MAX_QUEUE"
+WEIGHTS_VAR = "SPINDLE_WEIGHTS"
+SPECULATIVE_VAR = "SPINDLE_SPECULATIVE"
+DRAFT_MODEL_ID_VAR = "SPINDLE_DRAFT_MODEL_ID"
+DRAFT_MODEL_REVISION_VAR = "SPINDLE_DRAFT_MODEL_REVISION"
 
 SUPPORTED_PROVIDERS = frozenset({"fake", "local"})
 SUPPORTED_DEVICES = frozenset({"cpu", "mps", "cuda"})
 SUPPORTED_DTYPES = frozenset({"float32", "bfloat16", "float16"})
+SUPPORTED_WEIGHTS = frozenset({"fp32", "int8", "int4"})
+SUPPORTED_SPECULATIVE = frozenset({"off", "ngram", "draft"})
+SPECULATIVE_K = 4
 
 DEFAULT_PROVIDERS = "fake"
+DEFAULT_WEIGHTS = "fp32"
+DEFAULT_SPECULATIVE = "off"
 DEFAULT_MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 # Pinned commit of Qwen/Qwen2.5-0.5B-Instruct, verified ungated and apache-2.0 at M1.
 DEFAULT_MODEL_REVISION = "7ae557604adf67be50417f59c2c2f167def9a775"
@@ -141,6 +150,10 @@ class RunnerConfig:
     kv_num_blocks: int = DEFAULT_KV_NUM_BLOCKS
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE
     max_queue: int = DEFAULT_MAX_QUEUE
+    weights: str = DEFAULT_WEIGHTS
+    speculative: str = DEFAULT_SPECULATIVE
+    draft_model_id: str | None = None
+    draft_model_revision: str | None = None
 
 
 def _choices(values: frozenset[str]) -> str:
@@ -259,5 +272,33 @@ def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
             f"an integer between 1 and {MAX_QUEUE_LIMIT} (waiting requests)",
             _int_in(1, MAX_QUEUE_LIMIT),
             DEFAULT_MAX_QUEUE,
+        ),
+        weights=parse_var(
+            source,
+            WEIGHTS_VAR,
+            _choices(SUPPORTED_WEIGHTS),
+            _one_of(SUPPORTED_WEIGHTS),
+            DEFAULT_WEIGHTS,
+        ),
+        speculative=parse_var(
+            source,
+            SPECULATIVE_VAR,
+            _choices(SUPPORTED_SPECULATIVE),
+            _one_of(SUPPORTED_SPECULATIVE),
+            DEFAULT_SPECULATIVE,
+        ),
+        draft_model_id=parse_var(
+            source,
+            DRAFT_MODEL_ID_VAR,
+            "a Hugging Face model id such as Qwen/Qwen2.5-0.5B-Instruct",
+            lambda s: s if _MODEL_ID_RE.match(s) else None,
+            None,
+        ),
+        draft_model_revision=parse_var(
+            source,
+            DRAFT_MODEL_REVISION_VAR,
+            "a full 40-character lowercase hex commit sha",
+            lambda s: s if _REVISION_RE.match(s) else None,
+            None,
         ),
     )
