@@ -26,6 +26,7 @@ from spindle_runner.decode import (
     live_tokens,
 )
 from spindle_runner.kv_blocks import BlockAllocator, PagedBatchView, PagedKVPool, Segment
+from spindle_runner.model.lora import LoraBatch
 from spindle_runner.model.qwen2 import Qwen2Model
 from spindle_runner.providers import GenerationResult, StopCheck
 from spindle_runner.scheduler import Request, Scheduler, StepRunner, StepStats, TokenHandler
@@ -72,21 +73,34 @@ class PagedModelRunner:
             request.prompt_ids, Segment(request.request_id, 0, len(request.prompt_ids))
         )
 
-    def prefill_tokens(self, prompt: list[int], segment: Segment) -> int:
-        return int(self.extend_logits(prompt, segment, last_only=True)[-1].argmax().item())
+    def prefill_tokens(
+        self, prompt: list[int], segment: Segment, *, lora: LoraBatch | None = None
+    ) -> int:
+        return int(
+            self.extend_logits(prompt, segment, last_only=True, lora=lora)[-1].argmax().item()
+        )
 
     @torch.inference_mode()
     def extend_logits(
-        self, tokens: list[int], segment: Segment, *, last_only: bool
+        self,
+        tokens: list[int],
+        segment: Segment,
+        *,
+        last_only: bool,
+        lora: LoraBatch | None = None,
     ) -> torch.Tensor:
         view = PagedBatchView(self.pool, [segment])
         ids = torch.tensor(tokens, dtype=torch.long, device=self.device)
         positions = torch.arange(segment.start, segment.start + segment.n, device=self.device)
-        return self.model(ids, positions, cache=view, last_only=last_only)
+        return self.model(ids, positions, cache=view, last_only=last_only, lora=lora)
 
     @torch.inference_mode()
     def extend_logits_batch(
-        self, token_seqs: list[list[int]], segments: list[Segment]
+        self,
+        token_seqs: list[list[int]],
+        segments: list[Segment],
+        *,
+        lora: LoraBatch | None = None,
     ) -> torch.Tensor:
         view = PagedBatchView(self.pool, segments)
         ids = torch.tensor(
@@ -97,7 +111,16 @@ class PagedModelRunner:
             dtype=torch.long,
             device=self.device,
         )
-        return self.model(ids, positions, cache=view, last_only=False)
+        return self.model(ids, positions, cache=view, last_only=False, lora=lora)
+
+    @torch.inference_mode()
+    def embed_tokens(self, tokens: list[int], *, lora: LoraBatch | None = None) -> list[float]:
+        ids = torch.tensor(tokens, dtype=torch.long, device=self.device)
+        positions = torch.arange(len(tokens), dtype=torch.long, device=self.device)
+        hidden = self.model(ids, positions, cache=None, lora=lora, return_hidden=True)
+        pooled = hidden.mean(dim=0).to(torch.float32)
+        normed = torch.nn.functional.normalize(pooled, p=2, dim=-1)
+        return normed.cpu().tolist()
 
     def decode(self, requests: Sequence[Request]) -> list[int]:
         alloc = self.pool.allocator
@@ -109,8 +132,14 @@ class PagedModelRunner:
         )
 
     @torch.inference_mode()
-    def decode_tokens(self, tokens: list[int], segments: list[Segment]) -> list[int]:
-        if self.attention == "triton":
+    def decode_tokens(
+        self,
+        tokens: list[int],
+        segments: list[Segment],
+        *,
+        lora: LoraBatch | None = None,
+    ) -> list[int]:
+        if self.attention == "triton" and lora is None:
             count = len(tokens)
             bucket = decode_bucket(count, self.cuda_graphs)
             batch = DecodeInputs.from_batch(self.pool, tokens, segments, bucket)
@@ -130,7 +159,7 @@ class PagedModelRunner:
         positions = torch.tensor(
             [seg.start for seg in segments], dtype=torch.long, device=self.device
         )
-        logits = self.model(ids, positions, cache=view)
+        logits = self.model(ids, positions, cache=view, lora=lora)
         return torch.argmax(logits, dim=-1).tolist()
 
 

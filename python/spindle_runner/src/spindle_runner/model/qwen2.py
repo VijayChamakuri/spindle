@@ -10,6 +10,8 @@ Shapes are unbatched: one request, ``(seq, hidden)``. Batching arrives in M2.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -17,6 +19,9 @@ from torch import nn
 from spindle_runner.attention import AttentionCache, attend_with_past
 from spindle_runner.kv_cache import KVCache
 from spindle_runner.model.config import Qwen2Config
+
+if TYPE_CHECKING:
+    from spindle_runner.model.lora import LoraBatch
 
 
 class RMSNorm(nn.Module):
@@ -79,11 +84,17 @@ class Attention(nn.Module):
         sin: torch.Tensor,
         layer: int,
         cache: AttentionCache | None,
+        lora: LoraBatch | None = None,
     ) -> torch.Tensor:
         seq = x.shape[0]
-        q = self.wq(x).view(seq, self.n_heads, self.head_dim).transpose(0, 1)
-        k = self.wk(x).view(seq, self.n_kv_heads, self.head_dim).transpose(0, 1)
-        v = self.wv(x).view(seq, self.n_kv_heads, self.head_dim).transpose(0, 1)
+        q_lin, k_lin, v_lin = self.wq(x), self.wk(x), self.wv(x)
+        if lora is not None:
+            q_lin = lora.apply(layer, "wq", x, q_lin)
+            k_lin = lora.apply(layer, "wk", x, k_lin)
+            v_lin = lora.apply(layer, "wv", x, v_lin)
+        q = q_lin.view(seq, self.n_heads, self.head_dim).transpose(0, 1)
+        k = k_lin.view(seq, self.n_kv_heads, self.head_dim).transpose(0, 1)
+        v = v_lin.view(seq, self.n_kv_heads, self.head_dim).transpose(0, 1)
         q = apply_rotary(q, cos, sin)
         k = apply_rotary(k, cos, sin)
 
@@ -93,7 +104,10 @@ class Attention(nn.Module):
             out = cache.attend(layer, q, k, v)
 
         out = out.transpose(0, 1).reshape(seq, self.n_heads * self.head_dim)
-        return self.wo(out)
+        proj = self.wo(out)
+        if lora is not None:
+            proj = lora.apply(layer, "wo", out, proj)
+        return proj
 
 
 class SwiGLU(nn.Module):
@@ -103,8 +117,18 @@ class SwiGLU(nn.Module):
         self.up = nn.Linear(cfg.hidden_size, cfg.intermediate_size, bias=False)
         self.down = nn.Linear(cfg.intermediate_size, cfg.hidden_size, bias=False)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.down(F.silu(self.gate(x)) * self.up(x))
+    def forward(
+        self, x: torch.Tensor, layer: int = 0, lora: LoraBatch | None = None
+    ) -> torch.Tensor:
+        g, u = self.gate(x), self.up(x)
+        if lora is not None:
+            g = lora.apply(layer, "gate", x, g)
+            u = lora.apply(layer, "up", x, u)
+        act = F.silu(g) * u
+        out = self.down(act)
+        if lora is not None:
+            out = lora.apply(layer, "down", act, out)
+        return out
 
 
 class Block(nn.Module):
@@ -122,9 +146,10 @@ class Block(nn.Module):
         sin: torch.Tensor,
         layer: int,
         cache: AttentionCache | None,
+        lora: LoraBatch | None = None,
     ) -> torch.Tensor:
-        x = x + self.attn(self.attn_norm(x), cos, sin, layer, cache)
-        return x + self.mlp(self.mlp_norm(x))
+        x = x + self.attn(self.attn_norm(x), cos, sin, layer, cache, lora)
+        return x + self.mlp(self.mlp_norm(x), layer, lora)
 
 
 class Qwen2Model(nn.Module):
@@ -160,25 +185,15 @@ class Qwen2Model(nn.Module):
         cache: AttentionCache | None = None,
         last_only: bool = False,
         select: torch.Tensor | None = None,
+        lora: LoraBatch | None = None,
+        return_hidden: bool = False,
     ) -> torch.Tensor:
-        """Run ``input_ids`` (shape ``(seq,)``) at ``positions`` through the model.
-
-        With a cache, keys and values are appended to it and attention covers the cached
-        prefix too; the cache is advanced by ``seq`` afterwards. Without a cache, the call
-        must cover the whole sequence from position 0.
-
-        ``input_ids`` may also be several requests' tokens concatenated, with a batched
-        cache such as ``PagedBatchView`` that knows where each request starts.
-
-        Returns logits of shape ``(seq, vocab)``, ``(1, vocab)`` when ``last_only``, or one
-        row per index in ``select``.
-        """
         if input_ids.dim() != 1 or positions.shape != input_ids.shape:
             raise ValueError("input_ids and positions must be 1-D tensors of the same length")
         x = self.embed(input_ids)
         cos, sin = self.rope.cos_sin(positions, x.dtype)
         for i, block in enumerate(self.blocks):
-            x = block(x, cos, sin, i, cache)
+            x = block(x, cos, sin, i, cache, lora)
         if cache is not None:
             cache.advance(input_ids.shape[0])
         if last_only:
@@ -186,5 +201,7 @@ class Qwen2Model(nn.Module):
         elif select is not None:
             x = x[select]
         x = self.final_norm(x)
+        if return_hidden:
+            return x
         weight = self.embed.weight if self.head is None else self.head.weight
         return F.linear(x, weight)
