@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+    "model": 123,
+    "messages": "nope",
+    "temperature": -1
+  }
+}

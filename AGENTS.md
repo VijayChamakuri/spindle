@@ -109,9 +109,25 @@ acceptance); `int8`/`int4` cut resident weight memory to 862.0 / 700.9 MiB
 throughput. Run `uv run --project python/spindle_runner python bench/m7.py`.
 [Mac M7 benchmarks](BENCHMARKS.md#m7-mac-mac-cpu-apple-m2-float32) · [ADR 0009](docs/adr/0009-m7-speculative-quant-constrained.md)
 
-Still planned are KV swap, multi-LoRA, tool calling, embeddings, API fuzzing,
-and graceful shutdown (M8), plus rented-GPU benchmarks vs HF, vLLM, and
-llama.cpp (M9).
+M8 adds multi-LoRA loading (`SPINDLE_LORA_DIR`, `POST /v1/adapters`,
+`DELETE /v1/adapters/NAME`) with per-sequence mixed-batch deltas, adapter-isolated
+prefix caching, and drain-on-unload; OpenAI tool calling (`auto`, `none`,
+`required`, named, streaming and non-streaming, using the M7 JSON-schema mask for
+required/named calls); `/v1/embeddings` (L2-normalized mean-pooled last hidden
+state); a structure-aware `proptest` HTTP API fuzzer with a committed seed corpus
+under `fuzz/corpus/`; and 30 s `SIGTERM` graceful drain with HTTP 503 rejection.
+All M8 stop-rule checks passed on Mac CPU from clean commit `47bf1cf`: all-off
+golden 20/20 (861 tokens), both test LoRA adapters 20/20 against manual merged HF
+weights with mixed-batch parity, c8 hot swap with 0 dropped requests, 8/8 tool
+cases, embeddings `0.00e+00` max abs diff vs HF, 20,000 fuzz iterations with 0
+crashes, and graceful shutdown (503 on new requests, in-flight stream finished,
+exit 0). Adapter load/unload medians were 3.14 / 1.28 ms; c8 throughput was 38.82
+tok/s (base), 36.49 tok/s (1 adapter, 0.940x), and 41.72 tok/s (4 adapters,
+1.075x). Run `uv run --project python/spindle_runner python bench/m8.py`.
+[Mac M8 benchmarks](BENCHMARKS.md#m8-mac-mac-cpu-apple-m2-float32) · [ADR 0010](docs/adr/0010-m8-lora-tools-fuzz.md)
+
+Still planned are KV swap and rented-GPU benchmarks vs HF, vLLM, and llama.cpp
+(M9).
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.

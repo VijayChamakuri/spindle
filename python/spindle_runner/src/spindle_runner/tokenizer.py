@@ -12,26 +12,27 @@ import codecs
 import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import Any, Protocol, TypedDict
 
 
-class ChatMessage(TypedDict):
+class ChatMessage(TypedDict, total=False):
     role: str
     content: str
+    tool_calls: list[dict[str, Any]]
+    tool_call_id: str
+    name: str
 
 
 class Tokenizer(Protocol):
-    def encode_chat(self, messages: Sequence[ChatMessage]) -> list[int]:
-        """Token ids for ``messages`` with the generation prompt appended."""
-        ...
+    def encode_chat(
+        self, messages: Sequence[ChatMessage], tools: Sequence[dict[str, Any]] | None = None
+    ) -> list[int]: ...
 
-    def decode(self, token_ids: Sequence[int]) -> str:
-        """Text for generated ids, with special tokens removed."""
-        ...
+    def encode(self, text: str) -> list[int]: ...
 
-    def incremental_decoder(self) -> Utf8TokenDecoder | None:
-        """An incremental decoder when the tokenizer uses byte-level UTF-8."""
-        ...
+    def decode(self, token_ids: Sequence[int]) -> str: ...
+
+    def incremental_decoder(self) -> Utf8TokenDecoder | None: ...
 
     def vocab_pieces(self) -> list[str | None]: ...
 
@@ -69,8 +70,18 @@ class FakeTokenizer:
     appended as the generation prompt.
     """
 
-    def encode_chat(self, messages: Sequence[ChatMessage]) -> list[int]:
-        text = "".join(f"<{m['role']}>{m['content']}\n" for m in messages) + "<assistant>"
+    def encode_chat(
+        self, messages: Sequence[ChatMessage], tools: Sequence[dict[str, Any]] | None = None
+    ) -> list[int]:
+        prefix = f"<tools>{json.dumps(list(tools), sort_keys=True)}</tools>\n" if tools else ""
+        text = (
+            prefix
+            + "".join(f"<{m['role']}>{m.get('content', '')}\n" for m in messages)
+            + "<assistant>"
+        )
+        return list(text.encode("utf-8"))
+
+    def encode(self, text: str) -> list[int]:
         return list(text.encode("utf-8"))
 
     def decode(self, token_ids: Sequence[int]) -> str:
@@ -103,11 +114,16 @@ class HFTokenizer:
             else set()
         )
 
-    def encode_chat(self, messages: Sequence[ChatMessage]) -> list[int]:
-        text = self._tok.apply_chat_template(
-            [dict(m) for m in messages], tokenize=False, add_generation_prompt=True
-        )
-        # The template already contains every special token it needs.
+    def encode_chat(
+        self, messages: Sequence[ChatMessage], tools: Sequence[dict[str, Any]] | None = None
+    ) -> list[int]:
+        kwargs: dict[str, Any] = {"tokenize": False, "add_generation_prompt": True}
+        if tools:
+            kwargs["tools"] = list(tools)
+        text = self._tok.apply_chat_template([dict(m) for m in messages], **kwargs)
+        return list(self._tok(text, add_special_tokens=False)["input_ids"])
+
+    def encode(self, text: str) -> list[int]:
         return list(self._tok(text, add_special_tokens=False)["input_ids"])
 
     def decode(self, token_ids: Sequence[int]) -> str:

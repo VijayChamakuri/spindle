@@ -64,7 +64,7 @@ async def request_sample(
     client: httpx.AsyncClient, url: str, model: str, item: dict
 ) -> dict:
     payload = {
-        "model": model,
+        "model": item.get("model", model),
         "messages": item["messages"],
         "temperature": 0,
         "max_tokens": MAX_TOKENS,
