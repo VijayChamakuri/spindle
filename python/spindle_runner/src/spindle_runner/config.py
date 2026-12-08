@@ -28,7 +28,7 @@ MAX_BATCH_SIZE_VAR = "SPINDLE_MAX_BATCH_SIZE"
 MAX_QUEUE_VAR = "SPINDLE_MAX_QUEUE"
 
 SUPPORTED_PROVIDERS = frozenset({"fake", "local"})
-SUPPORTED_DEVICES = frozenset({"cpu", "mps"})
+SUPPORTED_DEVICES = frozenset({"cpu", "mps", "cuda"})
 SUPPORTED_DTYPES = frozenset({"float32", "bfloat16", "float16"})
 
 DEFAULT_PROVIDERS = "fake"
@@ -130,6 +130,8 @@ class RunnerConfig:
     model_id: str = DEFAULT_MODEL_ID
     model_revision: str = DEFAULT_MODEL_REVISION
     device: str = DEFAULT_DEVICE
+    attention: str | None = None
+    cuda_graphs: bool = True
     dtype: str = DEFAULT_DTYPE
     max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS
     bind_addr: str = DEFAULT_RUNNER_BIND_ADDR
@@ -180,6 +182,20 @@ def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
             _choices(SUPPORTED_DEVICES),
             _one_of(SUPPORTED_DEVICES),
             DEFAULT_DEVICE,
+        ),
+        attention=parse_var(
+            source,
+            "SPINDLE_ATTENTION",
+            "one of [torch, triton]",
+            _one_of(frozenset({"torch", "triton"})),
+            None,
+        ),
+        cuda_graphs=parse_var(
+            source,
+            "SPINDLE_CUDA_GRAPHS",
+            "0 or 1",
+            {"0": False, "1": True}.get,
+            True,
         ),
         dtype=parse_var(
             source,

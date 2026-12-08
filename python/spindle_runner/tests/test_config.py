@@ -49,7 +49,7 @@ def test_blank_value_falls_back_to_default() -> None:
         ("SPINDLE_PROVIDERS", "openai", "fake, local"),
         ("SPINDLE_MODEL_REVISION", "main", "40-character"),
         ("SPINDLE_MODEL_REVISION", "A" * 40, "40-character"),
-        ("SPINDLE_DEVICE", "cuda", "cpu, mps"),
+        ("SPINDLE_DEVICE", "vulkan", "cpu, cuda, mps"),
         ("SPINDLE_DTYPE", "int8", "bfloat16"),
         ("SPINDLE_MAX_NEW_TOKENS", "0", "between 1"),
         ("SPINDLE_MAX_NEW_TOKENS", "lots", "between 1"),
