@@ -674,12 +674,14 @@ def mac_m6(sources: dict) -> str:
         for mode in chunked["settings"]["modes"]
     ]
     ratio = value(chunked, "all_on_to_all_off_throughput_c16")
-    passed = chunked["checks"]["throughput_pass"] and all(correct["checks"].values())
+    throughput_passed = chunked["checks"]["throughput_pass"]
+    passed = throughput_passed and all(correct["checks"].values())
     return "\n\n".join(
         (
             f"## M6 Mac ({mac_label(correct)})",
             (
-                f"**{'Pass' if passed else 'Miss'}.** At c16 the all-on gateway reached "
+                f"**Overall stop rule {'passed' if passed else 'missed'}.** "
+                f"The c16 throughput check {'passed' if throughput_passed else 'missed'} at "
                 f"{ratio:.3f}x the all-off control against a "
                 f"{chunked['checks']['throughput_threshold']:.2f}x floor. "
                 f"The control runs the Rust gateway and worker at "
@@ -691,7 +693,8 @@ def mac_m6(sources: dict) -> str:
                 f"{value(correct, 'tokens_compared'):.0f} tokens. The tiny pool forced "
                 f"{value(correct, 'preemptions'):.0f} preemptions and matched "
                 f"{value(correct, 'pressure_matches'):.0f} unpressured outputs. "
-                f"Maximum extend logit difference was {value(correct, 'max_abs_logit_error'):.6g}."
+                f"Maximum extend logit difference was {value(correct, 'max_abs_logit_error'):.6g} "
+                f"against a {correct['settings']['fp32_absolute_tolerance']:.0e} limit."
             ),
             (
                 f"Each mode and concurrency used {prefix['warmup_rounds']} full warmup and "
