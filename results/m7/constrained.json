@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "benchmark": "m7_constrained",
+  "engine": "spindle-rust",
+  "command": "uv run --project python/spindle_runner python bench/m7.py",
+  "git_sha": "18ec1b9b61e5e6c4e9960ae7478a7ae048e0322c",
+  "git_dirty": true,
+  "started_at": "2026-12-08T04:47:44Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    },
+    "httpx": "0.29.0",
+    "uvicorn": "0.56.0"
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "dtype": "float32",
+  "weight_format": "fp32",
+  "speculative_mode": "off",
+  "trace": "bench/prompts/throughput_v1.jsonl",
+  "golden_trace": "bench/prompts/golden_v1.jsonl",
+  "schemas_path": "bench/prompts/schemas_v1.json",
+  "concurrency": [
+    1
+  ],
+  "warmup_rounds": 1,
+  "runs": 3,
+  "swap_before": {
+    "page_size_bytes": 16384,
+    "pages_free": 90215,
+    "pageouts": 9004387,
+    "swapusage": "total = 4096.00M  used = 2423.88M  free = 1672.12M  (encrypted)"
+  },
+  "swap_after": {
+    "page_size_bytes": 16384,
+    "pages_free": 169199,
+    "pageouts": 9004495,
+    "swapusage": "total = 4096.00M  used = 2785.69M  free = 1310.31M  (encrypted)"
+  },
+  "settings": {
+    "max_new_tokens": 64,
+    "max_batch_size": 16,
+    "kv_block_size": 16,
+    "kv_num_blocks": 1024,
+    "modes": [
+      "unconstrained",
+      "constrained"
+    ],
+    "server_env": {
+      "HF_HUB_OFFLINE": "1",
+      "TRANSFORMERS_OFFLINE": "1",
+      "SPINDLE_PROVIDERS": "local",
+      "SPINDLE_MODEL_ID": "Qwen/Qwen2.5-0.5B-Instruct",
+      "SPINDLE_MODEL_REVISION": "7ae557604adf67be50417f59c2c2f167def9a775",
+      "SPINDLE_DEVICE": "cpu",
+      "SPINDLE_DTYPE": "float32",
+      "SPINDLE_ATTENTION": "torch",
+      "SPINDLE_CUDA_GRAPHS": "0",
+      "SPINDLE_MAX_BATCH_SIZE": "16",
+      "SPINDLE_MAX_NEW_TOKENS": "64",
+      "SPINDLE_KV_BLOCK_SIZE": "16",
+      "SPINDLE_KV_NUM_BLOCKS": "1024",
+      "SPINDLE_PREFIX_CACHE": "1",
+      "SPINDLE_PREFILL_CHUNK": "512"
+    }
+  },
+  "checks": {
+    "validation_pass": true,
+    "published": true
+  },
+  "metrics": {
+    "unconstrained_throughput_c1": {
+      "value": 20.678115114197446,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 20.325387369012645,
+        "median": 20.678115114197446,
+        "max": 20.96227782835566
+      },
+      "samples": [
+        20.678115114197446,
+        20.325387369012645,
+        20.96227782835566
+      ]
+    },
+    "constrained_throughput_c1": {
+      "value": 20.164781614307994,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 19.967050068465017,
+        "median": 20.164781614307994,
+        "max": 20.255485658954004
+      },
+      "samples": [
+        20.164781614307994,
+        20.255485658954004,
+        19.967050068465017
+      ]
+    },
+    "constrained_to_unconstrained_c1": {
+      "value": 0.9751750342304168,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9656126759230479,
+        "median": 0.9751750342304168,
+        "max": 0.9795615096971161
+      },
+      "samples": [
+        0.9751750342304168,
+        0.9795615096971161,
+        0.9656126759230479
+      ]
+    },
+    "schemas_total": {
+      "value": 24,
+      "unit": "schemas",
+      "spread": {
+        "min": 24,
+        "median": 24,
+        "max": 24
+      }
+    },
+    "prompts_total": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "pairs_total": {
+      "value": 480,
+      "unit": "pairs",
+      "spread": {
+        "min": 480,
+        "median": 480,
+        "max": 480
+      }
+    },
+    "pairs_valid": {
+      "value": 480,
+      "unit": "pairs",
+      "spread": {
+        "min": 480,
+        "median": 480,
+        "max": 480
+      }
+    },
+    "validation_rate": {
+      "value": 1.0,
+      "unit": "ratio",
+      "spread": {
+        "min": 1.0,
+        "median": 1.0,
+        "max": 1.0
+      }
+    }
+  },
+  "raw_samples_path": "results/m7/constrained-samples.json"
+}
