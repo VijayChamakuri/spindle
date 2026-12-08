@@ -72,14 +72,17 @@ class PagedModelRunner:
             request.prompt_ids, Segment(request.request_id, 0, len(request.prompt_ids))
         )
 
-    @torch.inference_mode()
     def prefill_tokens(self, prompt: list[int], segment: Segment) -> int:
+        return int(self.extend_logits(prompt, segment, last_only=True)[-1].argmax().item())
+
+    @torch.inference_mode()
+    def extend_logits(
+        self, tokens: list[int], segment: Segment, *, last_only: bool
+    ) -> torch.Tensor:
         view = PagedBatchView(self.pool, [segment])
-        ids = torch.tensor(prompt, dtype=torch.long, device=self.device)
-        logits = self.model(
-            ids, torch.arange(len(prompt), device=self.device), cache=view, last_only=True
-        )
-        return int(torch.argmax(logits[-1]).item())
+        ids = torch.tensor(tokens, dtype=torch.long, device=self.device)
+        positions = torch.arange(segment.start, segment.start + segment.n, device=self.device)
+        return self.model(ids, positions, cache=view, last_only=last_only)
 
     def decode(self, requests: Sequence[Request]) -> list[int]:
         alloc = self.pool.allocator

@@ -1,6 +1,3 @@
-//! One owner drives each scheduler. The two forward phases preserve Python's
-//! prefill-then-decode order, including the first decode for newly admitted requests.
-
 use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +5,7 @@ use thiserror::Error;
 
 use crate::allocator::{waste, BlockAllocator, BlockId, RequestId};
 
-pub type TokenId = u32;
+pub use crate::allocator::TokenId;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SchedulerError {
@@ -32,18 +29,22 @@ pub struct Request {
 }
 
 struct Scheduled {
-    request: Request,
+    id: RequestId,
+    tokens: Vec<TokenId>,
     prompt_len: usize,
-    reservation: usize,
-    generated: usize,
-    last_token: TokenId,
+    max_new_tokens: usize,
+    position: usize,
+    published: usize,
     finished: bool,
+    admitted: bool,
 }
 
 #[derive(Debug, Serialize)]
-pub struct Prefill {
+pub struct Extend {
     pub id: RequestId,
-    pub prompt: Vec<TokenId>,
+    pub tokens: Vec<TokenId>,
+    pub position: usize,
+    pub sample: bool,
     pub blocks: Vec<BlockId>,
     pub max_new_tokens: usize,
 }
@@ -87,9 +88,11 @@ pub struct Scheduler {
     max_queue: usize,
     waiting: VecDeque<Scheduled>,
     running: Vec<Scheduled>,
-    reserved_blocks: usize,
-    contiguous_slots: usize,
-    finished: Vec<RequestId>,
+    prefix_cache: bool,
+    prefill_chunk: usize,
+    admissions: u64,
+    prefix_hits: u64,
+    preemptions: u64,
 }
 
 impl Scheduler {
@@ -97,6 +100,8 @@ impl Scheduler {
         allocator: BlockAllocator,
         max_batch: usize,
         max_queue: usize,
+        prefix_cache: bool,
+        prefill_chunk: usize,
     ) -> Result<Self, SchedulerError> {
         if max_batch == 0 || max_queue == 0 {
             return Err(SchedulerError::InvalidLimits);
@@ -107,9 +112,11 @@ impl Scheduler {
             max_queue,
             waiting: VecDeque::new(),
             running: Vec::new(),
-            reserved_blocks: 0,
-            contiguous_slots: 0,
-            finished: Vec::new(),
+            prefix_cache,
+            prefill_chunk,
+            admissions: 0,
+            prefix_hits: 0,
+            preemptions: 0,
         })
     }
 
@@ -134,17 +141,19 @@ impl Scheduler {
             .waiting
             .iter()
             .chain(&self.running)
-            .any(|r| r.request.id == request.id)
+            .any(|r| r.id == request.id)
         {
             return Err(SchedulerError::Duplicate(request.id));
         }
         self.waiting.push_back(Scheduled {
-            request,
+            id: request.id,
+            tokens: request.prompt,
             prompt_len,
-            reservation,
-            generated: 0,
-            last_token: 0,
+            max_new_tokens: request.max_new_tokens,
+            position: 0,
+            published: 0,
             finished: false,
+            admitted: false,
         });
         Ok(())
     }
@@ -158,11 +167,11 @@ impl Scheduler {
     }
 
     pub fn running_ids(&self) -> impl Iterator<Item = RequestId> + '_ {
-        self.running.iter().map(|r| r.request.id)
+        self.running.iter().map(|r| r.id)
     }
 
     pub fn waiting_ids(&self) -> impl Iterator<Item = RequestId> + '_ {
-        self.waiting.iter().map(|r| r.request.id)
+        self.waiting.iter().map(|r| r.id)
     }
 
     pub fn allocator(&self) -> &BlockAllocator {
@@ -173,12 +182,12 @@ impl Scheduler {
         self.waiting() != 0 || self.running() != 0
     }
 
-    /// Cancel between steps. A request that already finished has nothing to cancel.
     pub fn cancel(&mut self, id: RequestId) -> bool {
-        if let Some(index) = self.waiting.iter().position(|r| r.request.id == id) {
+        if let Some(index) = self.waiting.iter().position(|r| r.id == id) {
             self.waiting.remove(index);
-        } else if let Some(index) = self.running.iter().position(|r| r.request.id == id) {
-            self.release(index);
+        } else if let Some(index) = self.running.iter().position(|r| r.id == id) {
+            self.running.remove(index);
+            self.allocator.free(id).unwrap();
         } else {
             return false;
         }
@@ -187,146 +196,178 @@ impl Scheduler {
 
     pub fn abort_all(&mut self) {
         self.waiting.clear();
-        self.finished.clear();
-        while !self.running.is_empty() {
-            self.release(0);
+        for request in self.running.drain(..) {
+            self.allocator.free(request.id).unwrap();
         }
+        self.allocator.clear_cache();
     }
 
-    /// Admit in FIFO order, stopping at the first reservation that does not fit.
-    pub fn prefill(&mut self) -> Vec<Prefill> {
-        let mut entries = Vec::new();
-        while self.running.len() < self.max_batch {
-            let Some(next) = self.waiting.front() else {
-                break;
-            };
-            if next.reservation > self.allocator.num_blocks() - self.reserved_blocks {
-                break;
-            }
-            let mut request = self.waiting.pop_front().expect("waiting request");
-            let id = request.request.id;
-            let blocks = self
-                .allocator
-                .allocate(id, request.prompt_len)
-                .expect("admission reserved these blocks")
-                .to_vec();
-            entries.push(Prefill {
-                id,
-                prompt: std::mem::take(&mut request.request.prompt),
-                blocks,
-                max_new_tokens: request.request.max_new_tokens,
-            });
-            self.reserved_blocks += request.reservation;
-            self.contiguous_slots += request.contiguous_slots();
-            self.running.push(request);
-        }
-        entries
+    pub fn counters(&self) -> (u64, u64, u64) {
+        (self.admissions, self.prefix_hits, self.preemptions)
     }
 
-    /// Prepare the next input slot for every request still decoding.
-    pub fn decode(&mut self) -> Vec<Decode> {
-        let mut entries = Vec::with_capacity(self.running.len());
-        for request in &self.running {
-            if request.finished {
+    pub fn plan(&mut self) -> (Vec<Decode>, Vec<Extend>) {
+        let mut decode = Vec::new();
+        let preemptions = self.preemptions;
+        let mut index = 0;
+        while index < self.running.len() {
+            let request = &mut self.running[index];
+            if request.tokens.len() <= request.prompt_len
+                || request.position != request.tokens.len() - 1
+            {
+                index += 1;
                 continue;
             }
-            let id = request.request.id;
-            let position = request.prompt_len + request.generated - 1;
-            self.allocator
-                .append_tokens(id, 1)
-                .expect("admission reserved this block");
-            entries.push(Decode {
-                id,
-                token: request.last_token,
-                position,
-                blocks: self
-                    .allocator
-                    .block_table(id)
-                    .expect("running request")
-                    .to_vec(),
+            if self.allocator.append_tokens(request.id, 1).is_err() {
+                let mut victim = self.running.pop().unwrap();
+                self.allocator.free(victim.id).unwrap();
+                victim.position = 0;
+                victim.published = 0;
+                self.waiting.push_front(victim);
+                self.preemptions += 1;
+                continue;
+            }
+            decode.push(Decode {
+                id: request.id,
+                token: *request.tokens.last().unwrap(),
+                position: request.position,
+                blocks: self.allocator.block_table(request.id).unwrap().to_vec(),
             });
+            request.position += 1;
+            index += 1;
         }
-        entries
+
+        let mut extend = Vec::new();
+        if self.preemptions != preemptions {
+            return (decode, extend);
+        }
+        let mut budget = if self.prefill_chunk == 0 {
+            usize::MAX
+        } else {
+            self.prefill_chunk.saturating_sub(decode.len())
+        };
+        // A partial prefill keeps its place ahead of new arrivals.
+        for request in &mut self.running {
+            let chunk = request
+                .prefill_end()
+                .saturating_sub(request.position)
+                .min(budget);
+            if chunk == 0 {
+                continue;
+            }
+            if self.allocator.append_tokens(request.id, chunk).is_err() {
+                return (decode, extend);
+            }
+            extend.push(request.extend(chunk, &self.allocator));
+            budget -= chunk;
+        }
+        while budget > 0 && self.running.len() < self.max_batch {
+            let Some(request) = self.waiting.front() else {
+                break;
+            };
+            let end = request.prefill_end();
+            let prefix = if self.prefix_cache {
+                self.allocator.prefix(&request.tokens[..end - 1])
+            } else {
+                Vec::new()
+            };
+            let position = prefix.len() * self.allocator.block_size();
+            let chunk = (end - position).min(budget);
+            if !self.allocator.admit(request.id, prefix, chunk) {
+                break;
+            }
+            let mut request = self.waiting.pop_front().unwrap();
+            if !request.admitted {
+                self.admissions += 1;
+                self.prefix_hits += u64::from(position != 0);
+                request.admitted = true;
+            }
+            request.position = position;
+            request.published = position;
+            extend.push(request.extend(chunk, &self.allocator));
+            self.running.push(request);
+            budget -= chunk;
+        }
+        (decode, extend)
     }
 
-    /// Accept a forward result. The worker decides EOS and stop-string matches.
     pub fn accept(&mut self, id: RequestId, token: TokenId, stop: bool) -> Option<FinishReason> {
-        let request = self
-            .running
-            .iter_mut()
-            .find(|r| r.request.id == id && !r.finished)
-            .expect("forward result must match a running request");
-        request.generated += 1;
-        request.last_token = token;
+        let request = self.running.iter_mut().find(|r| r.id == id).unwrap();
+        request.tokens.push(token);
         let reason = if stop {
             FinishReason::Stop
-        } else if request.generated == request.request.max_new_tokens {
+        } else if request.tokens.len() - request.prompt_len == request.max_new_tokens {
             FinishReason::Length
         } else {
             return None;
         };
         request.finished = true;
-        self.finished.push(id);
         Some(reason)
     }
 
-    /// Sample after writes and release finished requests in forward-result order.
     pub fn finish_step(&mut self) -> StepStats {
+        if self.prefix_cache {
+            for request in &mut self.running {
+                self.allocator.publish(
+                    request.id,
+                    &request.tokens[..request.position],
+                    request.published,
+                );
+                request.published = request.position;
+            }
+        }
         let stats = self.allocator.stats();
+        let slots = self.running.iter().map(Scheduled::contiguous_slots).sum();
+        let logical_tokens =
+            stats.live_tokens + stats.shared_references * self.allocator.block_size();
         let result = StepStats {
             batch_size: self.running.len(),
             blocks_in_use: stats.blocks_in_use,
             live_tokens: stats.live_tokens,
             kv_waste: stats.kv_waste(),
-            contiguous_waste: waste(self.contiguous_slots, stats.live_tokens),
+            contiguous_waste: waste(slots, logical_tokens),
         };
-        let mut finished = std::mem::take(&mut self.finished);
-        for id in finished.drain(..) {
-            let index = self
-                .running
-                .iter()
-                .position(|r| r.request.id == id)
-                .expect("finished request");
-            self.release(index);
-        }
-        self.finished = finished;
+        self.running.retain(|request| {
+            if request.finished {
+                self.allocator.free(request.id).unwrap();
+            }
+            !request.finished
+        });
         result
     }
 
     pub fn check_invariants(&self) {
         self.allocator.check_invariants();
-        let blocks = self.allocator.stats().blocks_in_use;
-        assert!(blocks <= self.reserved_blocks);
-        assert!(self.reserved_blocks <= self.allocator.num_blocks());
-        assert_eq!(
-            self.reserved_blocks,
-            self.running.iter().map(|r| r.reservation).sum()
-        );
-        assert_eq!(
-            self.contiguous_slots,
-            self.running.iter().map(Scheduled::contiguous_slots).sum()
-        );
-        for r in &self.running {
-            let table = self
-                .allocator
-                .block_table(r.request.id)
-                .expect("running request");
-            assert!(table.len() <= r.reservation);
+        for request in &self.running {
+            assert_eq!(self.allocator.num_tokens(request.id), Ok(request.position));
+            assert!(request.position <= request.tokens.len());
         }
-    }
-
-    fn release(&mut self, index: usize) {
-        let request = self.running.remove(index);
-        self.allocator
-            .free(request.request.id)
-            .expect("one allocation per running request");
-        self.reserved_blocks -= request.reservation;
-        self.contiguous_slots -= request.contiguous_slots();
+        for request in &self.waiting {
+            assert!(self.allocator.block_table(request.id).is_err());
+            assert_eq!(request.position, 0);
+        }
     }
 }
 
 impl Scheduled {
     fn contiguous_slots(&self) -> usize {
-        self.prompt_len + self.request.max_new_tokens - 1
+        self.prompt_len + (self.max_new_tokens - 1)
+    }
+
+    fn prefill_end(&self) -> usize {
+        self.tokens.len() - usize::from(self.tokens.len() > self.prompt_len)
+    }
+
+    fn extend(&mut self, chunk: usize, allocator: &BlockAllocator) -> Extend {
+        let position = self.position;
+        self.position += chunk;
+        Extend {
+            id: self.id,
+            tokens: self.tokens[position..self.position].to_vec(),
+            position,
+            sample: self.position == self.prompt_len && self.tokens.len() == self.prompt_len,
+            blocks: allocator.block_table(self.id).unwrap().to_vec(),
+            max_new_tokens: self.max_new_tokens,
+        }
     }
 }

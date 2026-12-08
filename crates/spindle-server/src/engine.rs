@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use spindle_core::allocator::{BlockAllocator, RequestId};
-use spindle_core::scheduler::{FinishReason, Request, Scheduler, SchedulerError, StepStats};
+use spindle_core::scheduler::{
+    Decode, FinishReason, Request, Scheduler, SchedulerError, StepStats,
+};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::config::Config;
 use crate::metrics::Metrics;
-use crate::worker::{PrefillEntry, Prepared, StepOutput, Worker, WorkerStep, WorkerToken};
+use crate::worker::{ExtendEntry, Prepared, StepOutput, Worker, WorkerStep, WorkerToken};
 
 type EventReceiver = mpsc::UnboundedReceiver<Event>;
 const MAX_STEP_SAMPLES: usize = 4096;
@@ -39,7 +41,7 @@ struct Submission {
 
 struct Caller {
     events: mpsc::UnboundedSender<Event>,
-    enqueued: Instant,
+    enqueued: Option<Instant>,
     stop: Vec<String>,
 }
 
@@ -84,8 +86,15 @@ impl Engine {
     ) -> Result<(Self, JoinHandle<()>), Box<dyn std::error::Error>> {
         let (commands, incoming) = mpsc::unbounded_channel();
         let blocks = BlockAllocator::new(config.kv_num_blocks, config.kv_block_size, 1)?;
-        let scheduler = Scheduler::new(blocks, config.max_batch, config.max_queue)?;
+        let scheduler = Scheduler::new(
+            blocks,
+            config.max_batch,
+            config.max_queue,
+            config.prefix_cache,
+            config.prefill_chunk,
+        )?;
         metrics.kv_total.set(config.kv_num_blocks as i64);
+        metrics.kv_free.set(config.kv_num_blocks as i64);
         let worker = Worker::new(config.worker_url.clone())?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -130,7 +139,7 @@ impl Engine {
             },
             caller: Caller {
                 events,
-                enqueued: Instant::now(),
+                enqueued: Some(Instant::now()),
                 stop: prepared.stop,
             },
             accepted,
@@ -178,7 +187,6 @@ impl Owner {
             if self.scheduler.has_work() && self.step().await.is_err() {
                 tracing::warn!("worker step failed");
                 self.fail_all();
-                // A new session drops any decoder state from a partially executed call.
                 self.session = Uuid::new_v4();
                 self.drops.clear();
             }
@@ -215,17 +223,14 @@ impl Owner {
     }
 
     fn cancel(&mut self, id: RequestId) {
-        let was_running = self.scheduler.allocator().block_table(id).is_ok();
         if self.scheduler.cancel(id) {
             self.callers.remove(&id);
-            if was_running {
-                self.drops.push(id);
-            }
+            self.drops.push(id);
         }
     }
 
     fn fail_all(&mut self) {
-        self.drops.extend(self.scheduler.running_ids());
+        self.drops.extend(self.callers.keys().copied());
         self.scheduler.abort_all();
         for (_, caller) in self.callers.drain() {
             let _ = caller.events.send(Event::Failed);
@@ -242,49 +247,40 @@ impl Owner {
 
     async fn step(&mut self) -> Result<(), ()> {
         let wall_started = Instant::now();
-        let prefill = self.scheduler.prefill();
+        let (decode, extend) = self.scheduler.plan();
         let mut scheduler_time = wall_started.elapsed();
-        let capture = self.samples.is_some();
         let mut calls = Vec::new();
         let mut finished = Vec::new();
-        if !prefill.is_empty() {
-            let prefill: Vec<_> = prefill
-                .into_iter()
-                .map(|entry| {
-                    let caller = self.callers.get_mut(&entry.id).expect("admitted caller");
-                    self.metrics
-                        .queue
-                        .observe(caller.enqueued.elapsed().as_secs_f64());
-                    PrefillEntry {
-                        input: entry,
-                        stop: std::mem::take(&mut caller.stop),
-                    }
-                })
-                .collect();
-            self.observe_state();
-            let (output, timing) = self.forward(&prefill, &[]).await?;
-            if capture {
-                calls.push(timing);
-            }
-            scheduler_time += self.accept_tokens(
-                prefill.iter().map(|entry| entry.input.id),
-                output,
-                &mut finished,
-            )?;
+        let extend: Vec<_> = extend
+            .into_iter()
+            .map(|entry| {
+                let caller = self.callers.get_mut(&entry.id).unwrap();
+                if let Some(enqueued) = caller.enqueued.take() {
+                    self.metrics.queue.observe(enqueued.elapsed().as_secs_f64());
+                }
+                let stop = if entry.sample {
+                    std::mem::take(&mut caller.stop)
+                } else {
+                    Vec::new()
+                };
+                ExtendEntry { input: entry, stop }
+            })
+            .collect();
+        self.observe_state();
+        let (output, timing) = self.forward(&extend, &decode).await?;
+        if self.samples.is_some() {
+            calls.push(timing);
         }
-
-        let decode_started = Instant::now();
-        let decode = self.scheduler.decode();
-        scheduler_time += decode_started.elapsed();
-        if !decode.is_empty() {
-            self.observe_state();
-            let (output, timing) = self.forward(&[], &decode).await?;
-            if capture {
-                calls.push(timing);
-            }
-            scheduler_time +=
-                self.accept_tokens(decode.iter().map(|entry| entry.id), output, &mut finished)?;
-        }
+        scheduler_time += self.accept_tokens(
+            decode.iter().map(|entry| entry.id).chain(
+                extend
+                    .iter()
+                    .filter(|entry| entry.input.sample)
+                    .map(|entry| entry.input.id),
+            ),
+            output,
+            &mut finished,
+        )?;
 
         let stats_started = Instant::now();
         let stats = self.scheduler.finish_step();
@@ -304,7 +300,6 @@ impl Owner {
             }
             samples.push_back(sample);
         }
-        // Publish the terminal result only after the scheduler releases its KV.
         for (id, reason) in finished {
             self.drops.push(id);
             let caller = self.callers.remove(&id).expect("finished caller");
@@ -315,15 +310,11 @@ impl Owner {
 
     fn accept_tokens(
         &mut self,
-        mut expected_ids: impl ExactSizeIterator<Item = RequestId>,
+        expected_ids: impl Iterator<Item = RequestId>,
         output: StepOutput,
         finished: &mut Vec<(RequestId, FinishReason)>,
     ) -> Result<Duration, ()> {
-        if expected_ids.len() != output.tokens.len()
-            || !expected_ids
-                .by_ref()
-                .eq(output.tokens.iter().map(|token| token.id))
-        {
+        if !expected_ids.eq(output.tokens.iter().map(|token| token.id)) {
             return Err(());
         }
         self.metrics.tokens.inc_by(output.tokens.len() as u64);
@@ -345,13 +336,13 @@ impl Owner {
 
     async fn forward(
         &mut self,
-        prefill: &[PrefillEntry],
-        decode: &[spindle_core::scheduler::Decode],
+        extend: &[ExtendEntry],
+        decode: &[Decode],
     ) -> Result<(StepOutput, WorkerTiming), ()> {
         let session = self.session.simple().to_string();
         let request = WorkerStep {
             session: &session,
-            prefill,
+            extend,
             decode,
             drop: &self.drops,
         };
@@ -359,7 +350,7 @@ impl Owner {
         let output = self.worker.step(&request).await.map_err(|_| ())?;
         let total = started.elapsed();
         self.drops.clear();
-        if !prefill.is_empty() || !decode.is_empty() {
+        if !extend.is_empty() || !decode.is_empty() {
             self.metrics
                 .worker_step
                 .with_label_values(&["total"])
@@ -379,9 +370,19 @@ impl Owner {
     fn observe_state(&self) {
         self.metrics.running.set(self.scheduler.running() as i64);
         self.metrics.waiting.set(self.scheduler.waiting() as i64);
-        self.metrics
-            .kv_in_use
-            .set(self.scheduler.allocator().stats().blocks_in_use as i64);
+        let stats = self.scheduler.allocator().stats();
+        self.metrics.kv_in_use.set(stats.blocks_in_use as i64);
+        self.metrics.kv_cached.set(stats.blocks_cached as i64);
+        self.metrics.kv_free.set(stats.blocks_free as i64);
+        self.metrics.kv_shared.set(stats.shared_references as i64);
+        let (admissions, hits, preemptions) = self.scheduler.counters();
+        for (counter, value) in [
+            (&self.metrics.admissions, admissions),
+            (&self.metrics.prefix_hits, hits),
+            (&self.metrics.preemptions, preemptions),
+        ] {
+            counter.inc_by(value - counter.get());
+        }
     }
 }
 

@@ -65,10 +65,9 @@ tokenization, incremental detokenization, stop matching and the gather-and-pad
 PyTorch forward pass. The default standalone Python runner can serve on 8802
 for the baseline. Serial HF `generate` serves the benchmark on 8803.
 
-Admission reserves worst-case capacity with lazy physical allocation.
 Disconnects cancel at a scheduler boundary, and the engine settles callers
 on shutdown. The Python scheduler fixture, property tests, loom races, and the
-fake-worker HTTP check run in CI. Prometheus scrapes both processes and the
+fake-worker HTTP checks run in CI. Prometheus scrapes both processes and the
 Grafana dashboard displays gateway latency, queue, KV, and worker timing.
 
 The pinned Qwen gateway golden matched 20 prompts and 861 tokens against
@@ -87,8 +86,15 @@ SDPA wins and losses, and records that FlashInfer could not run without
 `ninja`. The GPU results came from `bash scripts/gpu_m5.sh`.
 [A6000 benchmarks](BENCHMARKS.md#m5-gpu-nvidia-rtx-a6000) · [Stop-rule JSON](results/m5/stop-rule.json)
 
-Still planned are prefix caching, chunked prefill, preemption and swap (M6),
-sampling and constrained decoding (M7), and tool calling (M8).
+M6 adds a block radix cache, decode-first chunked prefill, and recompute
+preemption to the Rust gateway. The Python worker extends KV from a supplied
+position. The standalone Python reference keeps its existing scheduling.
+The Mac CPU sweep runs with
+`uv run --project python/spindle_runner python bench/m6.py`.
+[ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md)
+
+Still planned are KV swap, sampling and constrained decoding (M7), and tool
+calling (M8).
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.

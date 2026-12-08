@@ -6,10 +6,11 @@ Token ids must match exactly.
 
 from __future__ import annotations
 
+import pytest
 import torch
 from conftest import TINY, random_prompts
 
-from spindle_runner.batched_engine import build_paged_engine
+from spindle_runner.batched_engine import PagedModelRunner, build_paged_engine
 from spindle_runner.engine import GreedyEngine
 from spindle_runner.kv_blocks import BlockAllocator, PagedBatchView, PagedKVPool, Segment
 from spindle_runner.model import load_model
@@ -121,3 +122,26 @@ def test_batched_engine_eos_matches_single_engine(tiny_checkpoint) -> None:
         engine.stop()
     assert results == expected
     assert results[0].finish_reason == "stop"
+
+
+@pytest.mark.parametrize("chunk", [1, 7, 16, 512])
+def test_extend_logits_match_one_shot(tiny_checkpoint, chunk: int) -> None:
+    model = load_model(tiny_checkpoint(seed=30, max_position_embeddings=1024))
+    runner = PagedModelRunner(model, make_pool(model, num_blocks=266))
+    tokens = torch.randint(
+        0, TINY["vocab_size"], (529,), generator=torch.Generator().manual_seed(31)
+    ).tolist()
+    blocks = list(range(133))
+    expected = runner.extend_logits(tokens, Segment(0, 0, len(tokens), blocks), last_only=False)
+    blocks = list(range(133, 266))
+    actual = torch.cat(
+        [
+            runner.extend_logits(
+                tokens[start : start + chunk],
+                Segment(1, start, min(chunk, len(tokens) - start), blocks),
+                last_only=False,
+            )
+            for start in range(0, len(tokens), chunk)
+        ]
+    )
+    torch.testing.assert_close(actual, expected, atol=1e-4, rtol=0)

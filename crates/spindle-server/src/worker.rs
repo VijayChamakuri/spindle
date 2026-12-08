@@ -6,7 +6,7 @@ use reqwest::{Client, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use spindle_core::allocator::RequestId;
-use spindle_core::scheduler::{Decode, Prefill, TokenId};
+use spindle_core::scheduler::{Decode, Extend, TokenId};
 
 #[derive(Clone)]
 pub(crate) struct Worker {
@@ -39,16 +39,16 @@ pub(crate) enum PrepareError {
 }
 
 #[derive(Serialize)]
-pub(crate) struct PrefillEntry {
+pub(crate) struct ExtendEntry {
     #[serde(flatten)]
-    pub input: Prefill,
+    pub input: Extend,
     pub stop: Vec<String>,
 }
 
 #[derive(Serialize)]
 pub(crate) struct WorkerStep<'a> {
     pub session: &'a str,
-    pub prefill: &'a [PrefillEntry],
+    pub extend: &'a [ExtendEntry],
     pub decode: &'a [Decode],
     pub drop: &'a [RequestId],
 }

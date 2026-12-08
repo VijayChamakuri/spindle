@@ -647,6 +647,88 @@ def gpu_m5() -> str:
     )
 
 
+def mac_m6(sources: dict) -> str:
+    prefix = sources["prefix-cache"]
+    chunked = sources["chunked-prefill"]
+    correct = sources["correctness"]
+    prefix_rows = []
+    for level in prefix["concurrency"]:
+        for mode in prefix["settings"]["modes"]:
+            prefix_rows.append(
+                (
+                    level,
+                    mode,
+                    with_spread(prefix, f"{mode}_prefix_hit_rate_c{level}", fmt=".1%"),
+                    with_spread(prefix, f"{mode}_ttft_p50_c{level}"),
+                    with_spread(prefix, f"{mode}_ttft_p99_c{level}"),
+                )
+            )
+    chunk_rows = [
+        (
+            level,
+            mode,
+            with_spread(chunked, f"{mode}_throughput_c{level}"),
+            with_spread(chunked, f"{mode}_inter_token_latency_p99_c{level}"),
+        )
+        for level in chunked["concurrency"]
+        for mode in chunked["settings"]["modes"]
+    ]
+    ratio = value(chunked, "all_on_to_all_off_throughput_c16")
+    passed = chunked["checks"]["throughput_pass"] and all(correct["checks"].values())
+    return "\n\n".join(
+        (
+            f"## M6 Mac ({mac_label(correct)})",
+            (
+                f"**{'Pass' if passed else 'Miss'}.** At c16 the all-on gateway reached "
+                f"{ratio:.3f}x the all-off control against a "
+                f"{chunked['checks']['throughput_threshold']:.2f}x floor. "
+                f"The control runs the Rust gateway and worker at "
+                f"`{chunked['settings']['modes']['all-off']['engine_git_sha'][:7]}`."
+            ),
+            (
+                f"The FP32 gateway golden matched {value(correct, 'golden_matches'):.0f}/"
+                f"{value(correct, 'prompts_total'):.0f} prompts and returned "
+                f"{value(correct, 'tokens_compared'):.0f} tokens. The tiny pool forced "
+                f"{value(correct, 'preemptions'):.0f} preemptions and matched "
+                f"{value(correct, 'pressure_matches'):.0f} unpressured outputs. "
+                f"Maximum extend logit difference was {value(correct, 'max_abs_logit_error'):.6g}."
+            ),
+            (
+                f"Each mode and concurrency used {prefix['warmup_rounds']} full warmup and "
+                f"{prefix['runs']} measured runs with a {prefix['settings']['max_new_tokens']}-token cap. "
+                "Cells report the median (min / max). TTFT uses localhost SSE timestamps "
+                "from client dispatch. Raw samples include swap use before and after every run."
+            ),
+            "### Shared-prefix trace",
+            (
+                f"Hit rate counts first admissions that reused at least one full block. "
+                f"Both modes use chunking and preemption. {link(prefix['trace'], 'Trace JSONL')}"
+            ),
+            table(
+                (
+                    "Concurrency",
+                    "Mode",
+                    "Prefix hit rate",
+                    "TTFT p50 (ms)",
+                    "TTFT p99 (ms)",
+                ),
+                prefix_rows,
+            ),
+            "### Throughput trace",
+            (
+                f"Both all-on and chunk-off use prefix caching and preemption. "
+                f"{link(chunked['trace'], 'Trace JSONL')}"
+            ),
+            table(
+                ("Concurrency", "Mode", "Output tokens/s", "ITL p99 (ms)"), chunk_rows
+            ),
+            commands(
+                {f"results/m6/{name}.json": report for name, report in sources.items()}
+            ),
+        )
+    )
+
+
 def main() -> None:
     results = {key: read(path) for key, path in HISTORICAL.items()}
     streaming = {path: read(path) for path in M3.values()}
@@ -670,6 +752,12 @@ def main() -> None:
             overhead_table({name: read(path) for name, path in OVERHEAD.items()})
         )
     sections.append(gpu_m5() if (ROOT / "results/m5/stop-rule.json").exists() else GPU)
+    m6 = {
+        name: f"results/m6/{name}.json"
+        for name in ("correctness", "prefix-cache", "chunked-prefill")
+    }
+    if all((ROOT / path).exists() for path in m6.values()):
+        sections.append(mac_m6({name: read(path) for name, path in m6.items()}))
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 
