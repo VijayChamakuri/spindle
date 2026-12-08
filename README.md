@@ -6,9 +6,9 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 **M6 (prefix caching, chunked prefill, and recompute preemption).** The Rust
 gateway shares full KV prefix blocks, spends the step budget on decodes first,
-and rebuilds preempted sequences under KV pressure. The Mac golden and c16
-throughput checks passed. The pinned Qwen FP32 chunk logit check missed its
-tolerance.
+and rebuilds preempted sequences under KV pressure. The Mac goldens (512- and
+16-token chunks) and c16 throughput checks passed. The pinned Qwen FP32 chunk
+logit check missed its tolerance.
 [Mac benchmarks](BENCHMARKS.md#m6-mac-mac-cpu-apple-m2-float32) · [ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md)
 
 M5 added Triton paged decode and CUDA graphs for CUDA.

@@ -89,9 +89,9 @@ SDPA wins and losses, and records that FlashInfer could not run without
 M6 adds a block radix cache, decode-first chunked prefill, and recompute
 preemption to the Rust gateway. The Python worker extends KV from a supplied
 position. The standalone Python reference keeps its existing scheduling.
-The Mac gateway golden and forced preemption passed. The FP32 chunk logit
-check missed its tolerance. All-on c16 throughput reached 1.108x the
-pinned all-off control. The Mac CPU sweep runs with
+The Mac gateway goldens (512- and 16-token chunks) and forced preemption
+passed. The FP32 chunk logit check missed its tolerance. All-on c16 throughput
+reached 1.108x the pinned all-off control. The Mac CPU sweep runs with
 `uv run --project python/spindle_runner python bench/m6.py`.
 [Mac benchmarks](BENCHMARKS.md#m6-mac-mac-cpu-apple-m2-float32) · [ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md)
 

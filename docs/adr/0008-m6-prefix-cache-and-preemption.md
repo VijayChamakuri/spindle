@@ -36,17 +36,23 @@ Vijay's approval and an ADR.
 
 ## Mac outcome
 
-**Miss.** The golden matched 20/20 prompts and 861 tokens. The
-38 forced preemptions preserved every output. The Qwen logit check
-exceeded 1e-4 for chunks of 1, 7, and 16, with an overall maximum error of
-0.000804424. The chunk of 512 passed.
+**Miss.** The golden matched 20/20 prompts and 861 tokens at both
+`SPINDLE_PREFILL_CHUNK=512` and `SPINDLE_PREFILL_CHUNK=16`. The 38 forced
+preemptions preserved every output. The Qwen logit check exceeded 1e-4 for
+chunks of 1, 7, and 16, with an overall maximum error of 0.000804424. The
+chunk of 512 passed. The error falls with chunk size (8.04e-4 at 1, 5.71e-4 at
+7, 2.26e-4 at 16, 3.81e-5 at 512), consistent with FP32 summation order, and
+the limit is not changed after the run.
 [Correctness JSON](../../results/m6/correctness.json)
 
-The c16 cache hit rate was 100% with caching on and 0% with it off. TTFT p50
-was 1658.29 ms on and 11355.30 ms off. TTFT p99 was 1804.99 ms on
-and 19058.51 ms off.
+At c16 on the shared-prefix trace, request hit rate was 100.0% and token hit
+rate was 98.3% with caching on, versus 0.0% and 0.0% off. TTFT p50 was
+1786.39 ms on and 8693.14 ms off. TTFT p99 was 1959.32 ms on and 10016.87 ms
+off.
 [Prefix-cache JSON](../../results/m6/prefix-cache.json)
 
-At c16, ITL p99 was 467.70 ms with chunking on and 883.54 ms off.
-All-on throughput was 1.108x the all-off control and met the 0.95x floor.
+At c16 on the throughput trace, request hit rate was 100.0% and token hit rate
+was 85.7% for both all-on and chunk-off; ITL p99 was 328.29 ms with chunking
+on and 343.44 ms off. All-on throughput was 1.108x the same-session `fb96c54`
+all-off control from the original run (`12f6ac6`) and met the 0.95x floor.
 [Chunked-prefill JSON](../../results/m6/chunked-prefill.json)
