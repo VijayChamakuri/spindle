@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
@@ -50,6 +51,12 @@ from spindle_runner.streaming import CompletionText, first_stop
 from spindle_runner.tokenizer import FakeTokenizer
 
 
+class Sampling(BaseModel):
+    temperature: float = Field(gt=0, le=2)
+    top_p: float = Field(gt=0, le=1)
+    seed: int | None = None
+
+
 class Extend(BaseModel):
     id: int
     tokens: list[int] = Field(min_length=1)
@@ -63,6 +70,7 @@ class Extend(BaseModel):
     tool_schemas: list[dict[str, Any]] | None = None
     adapter: str | None = None
     ignore_eos: bool = False
+    sampling: Sampling | None = None
 
 
 class Decode(BaseModel):
@@ -94,6 +102,26 @@ class Completion:
     constraint: ConstraintState | None = None
     adapter: str | None = None
     ignore_eos: bool = False
+    sampling: Sampling | None = None
+    generator: torch.Generator | None = None
+
+    def choose(self, logits: torch.Tensor) -> int:
+        if self.sampling is None:
+            return int(logits.argmax())
+        return sample(logits, self.sampling.temperature, self.sampling.top_p, self.generator)
+
+    def pick(self, logits: torch.Tensor) -> int:
+        if self.constraint is None:
+            return self.choose(logits)
+        return self.constraint.pick_token(logits, self.max_tokens - self.generated, self.choose)
+
+
+def sample(
+    logits: torch.Tensor, temperature: float, top_p: float, generator: torch.Generator | None
+) -> int:
+    probs, order = torch.softmax(logits.float() / temperature, dim=-1).sort(descending=True)
+    probs[probs.cumsum(0) - probs >= top_p] = 0
+    return int(order[torch.multinomial(probs, 1, generator=generator)])
 
 
 def _fake_logits(preferred: int) -> torch.Tensor:
@@ -319,6 +347,7 @@ class ModelWorker:
             "tool_names": [t["function"]["name"] for t in req.tools] if req.tools else [],
             "adapter": req.model if req.model in adapter_names else None,
             "ignore_eos": req.ignore_eos,
+            "sampling": req.sampling,
         }
 
     def step(self, batch: Step) -> dict:
@@ -354,13 +383,17 @@ class ModelWorker:
                     self.drafter.propose(
                         entry.id, self.completions[entry.id].history, entry.max_draft
                     )
-                    if self.drafter is not None and entry.max_draft > 0
+                    if self.drafter is not None
+                    and entry.max_draft > 0
+                    and self.completions[entry.id].sampling is None
                     else []
                     for entry in batch.decode
                 ]
                 spec_drafted = sum(len(d) for d in drafts)
                 need_verify = spec_drafted > 0 or any(
-                    self.completions[e.id].constraint is not None for e in batch.decode
+                    self.completions[e.id].constraint is not None
+                    or self.completions[e.id].sampling is not None
+                    for e in batch.decode
                 )
                 decode_adapters = [
                     self._resolve_adapter(self.completions[e.id].adapter) for e in batch.decode
@@ -416,18 +449,11 @@ class ModelWorker:
                         shift = ad.fake_offset if ad is not None else 0
                         accepted_ids: list[int] = []
                         for j in range(len(seq)):
-                            if seq_logits is not None:
-                                row_logits = seq_logits[j]
-                            else:
-                                row_logits = _fake_logits((seq[j] + 1 + shift) % FAKE_VOCAB)
-                            if state.constraint is not None:
-                                target_tok = state.constraint.pick_token(
-                                    row_logits, state.max_tokens - state.generated
-                                )
-                            elif seq_logits is not None:
-                                target_tok = int(row_logits.argmax().item())
-                            else:
-                                target_tok = (seq[j] + 1 + shift) % FAKE_VOCAB
+                            target_tok = state.pick(
+                                seq_logits[j]
+                                if seq_logits is not None
+                                else _fake_logits((seq[j] + 1 + shift) % FAKE_VOCAB)
+                            )
                             tokens.append(self.accept(entry.id, target_tok))
                             accepted_ids.append(target_tok)
                             if state.finished or j >= len(draft) or target_tok != draft[j]:
@@ -461,29 +487,11 @@ class ModelWorker:
                         constraint = self._get_schema_cache().state_for(entry.json_schema)
                     else:
                         constraint = None
-                    if self.model_runner is None:
-                        shift = adapter.fake_offset if adapter is not None else 0
-                        preferred = (entry.tokens[-1] + 1 + shift) % FAKE_VOCAB
-                        token = (
-                            constraint.pick_token(_fake_logits(preferred), entry.max_new_tokens)
-                            if constraint is not None
-                            else preferred
-                        )
-                    else:
-                        segment = Segment(entry.id, entry.position, len(entry.tokens), entry.blocks)
-                        if constraint is not None:
-                            logits = self.model_runner.extend_logits(
-                                entry.tokens, segment, last_only=True, lora=lora
-                            )[-1]
-                            token = constraint.pick_token(logits, entry.max_new_tokens)
-                        else:
-                            token = self.model_runner.prefill_tokens(
-                                entry.tokens, segment, lora=lora
-                            )
                     decoder = self.tokenizer.incremental_decoder()
                     codec = CompletionText(decoder, entry.stop) if decoder is not None else None
                     history = list(entry.prompt) if entry.prompt else list(entry.tokens)
-                    self.completions[entry.id] = Completion(
+                    sampling = entry.sampling
+                    state = self.completions[entry.id] = Completion(
                         codec,
                         entry.stop,
                         entry.max_new_tokens,
@@ -492,7 +500,32 @@ class ModelWorker:
                         constraint=constraint,
                         adapter=entry.adapter,
                         ignore_eos=entry.ignore_eos,
+                        sampling=sampling,
+                        generator=torch.Generator(self._device).manual_seed(
+                            sampling.seed
+                            if sampling.seed is not None
+                            else int.from_bytes(os.urandom(8))
+                        )
+                        if sampling is not None
+                        else None,
                     )
+                    if self.model_runner is None:
+                        shift = adapter.fake_offset if adapter is not None else 0
+                        token = state.pick(
+                            _fake_logits((entry.tokens[-1] + 1 + shift) % FAKE_VOCAB)
+                        )
+                    else:
+                        segment = Segment(entry.id, entry.position, len(entry.tokens), entry.blocks)
+                        if constraint is not None or sampling is not None:
+                            token = state.pick(
+                                self.model_runner.extend_logits(
+                                    entry.tokens, segment, last_only=True, lora=lora
+                                )[-1]
+                            )
+                        else:
+                            token = self.model_runner.prefill_tokens(
+                                entry.tokens, segment, lora=lora
+                            )
                     tokens.append(self.accept(entry.id, token))
                 elif self.model_runner is not None:
                     segment = Segment(entry.id, entry.position, len(entry.tokens), entry.blocks)
