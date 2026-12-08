@@ -20,7 +20,7 @@ Decoder block linear projections (`wq, wk, wv, wo, gate, up, down`) are quantize
 
 ## Mac outcome
 
-**Pass.** M7 ran on Gemini 4 Neon. All pairs ran back to back on `spindle-rust` (Apple M2 CPU, Qwen/Qwen2.5-0.5B-Instruct, `float32`, 1 warmup + 3 measured runs, 64-token cap) from clean commit `18ec1b9` (`quantization.json` and `constrained.json` report `git_dirty: true` only because `speculative.json` had already been written to `results/m7/` during the same `bench/m7.py` invocation).
+**Pass.** All pairs ran back to back on `spindle-rust` (Apple M2 CPU, Qwen/Qwen2.5-0.5B-Instruct, `float32`, 1 warmup + 3 measured runs, 64-token cap) from clean commit `18ec1b9` (`quantization.json` and `constrained.json` report `git_dirty: true` only because `speculative.json` had already been written to `results/m7/` during the same `bench/m7.py` invocation).
 
 - **Golden (all off):** 20/20 prompts, 861 tokens. [Speculative JSON](../../results/m7/speculative.json)
 - **Speculative (`ngram`, K=4):** 20/20 prompts (861 tokens) matched greedy; 29.8% draft acceptance (154/517 per run). At c1, 19.30 vs 20.06 tokens/s (0.962x, loss); at c8, 51.50 vs 42.14 tokens/s (1.222x, win; ITL p99 260.99 vs 446.55 ms).

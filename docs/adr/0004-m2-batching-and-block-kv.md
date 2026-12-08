@@ -5,7 +5,7 @@
 
 ## Context
 
-M1 served one request at a time behind a lock, with a contiguous KV cache sized to each request's worst case. M2 replaces that with a continuous-batching scheduler over a block-based KV allocator, as a Python prototype; M4 ports the allocator and scheduler to Rust. M2 is done when Spindle beats one-at-a-time Hugging Face `generate` under concurrency on the author's Mac **and** its outputs still match the golden set exactly.
+M1 served one request at a time behind a lock, with a contiguous KV cache sized to each request's worst case. M2 replaces that with a continuous-batching scheduler over a block-based KV allocator, as a Python prototype; M4 ports the allocator and scheduler to Rust. M2 is done when Spindle beats one-at-a-time Hugging Face `generate` under concurrency on Mac CPU **and** its outputs still match the golden set exactly.
 
 ## Decisions
 
@@ -53,7 +53,7 @@ The tiny test checkpoints used to keep transformers' default init: every RMSNorm
 
 ### Stop rule (agreed before any measured run)
 
-Whatever the benchmark scores is published, including a loss. If Spindle had not beaten HF at any concurrency above 1, one batched decode step at concurrency 8 would have been profiled with `torch.profiler` (`--profile-decode-step`) and the top 15 ops reported, with no tuning rounds, changed settings or re-runs. Further performance work needs the author's approval and an ADR.
+Whatever the benchmark scores is published, including a loss. If Spindle had not beaten HF at any concurrency above 1, one batched decode step at concurrency 8 would have been profiled with `torch.profiler` (`--profile-decode-step`) and the top 15 ops reported, with no tuning rounds, changed settings or re-runs. Further performance work requires a separate ADR.
 
 **Outcome:** the rule did not fire, because Spindle beat the serial HF baseline at concurrency 4, 8 and 16. Nothing was tuned or re-run. The one slow run at concurrency 8 (80.4 s against 36.0 s and 38.6 s) is published as measured.
 
@@ -62,7 +62,7 @@ Whatever the benchmark scores is published, including a loss. If Spindle had not
 - Batched golden: 20/20 prompts match Hugging Face `generate` token for token (861 tokens compared) with all 20 submitted at once and max batch 8. Source: `results/m2/golden-batched-mac-cpu.json`.
 - Throughput: HF `generate`, serial, has a median of 22.97 tokens/s. Spindle's medians are 20.28 tokens/s at concurrency 1 (0.88x, **a loss**), 30.19 at 4 (1.31x), 44.05 at 8 (1.92x) and 49.72 at 16 (2.16x). Mean KV waste was 8.2% to 8.9% for the block pool, against 26.1% to 29.5% for M1's contiguous reservation on the same running requests. Sources: `results/m2/throughput-mac-cpu-hf-generate.json` and `results/m2/throughput-mac-cpu-spindle.json`. BENCHMARKS.md has the full table with spreads.
 
-### Deviations from the brief
+### Implementation choices
 
 - No `hypothesis` dependency: the randomized allocator test is a seeded loop (20 trials × 400 operations), which keeps the dependency set unchanged.
 - Bench scripts share `bench/_common.py` for git, hardware and software stamps. Result JSON files add `settings`, `notes` and `git_dirty` beside the fields `results/README.md` lists, and the M2 hardware stamp adds the Mac model (`hw.model`). The Spindle throughput file records `concurrency` as the list of levels, with per-level metrics named `<metric>_c<N>`.

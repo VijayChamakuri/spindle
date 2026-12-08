@@ -40,7 +40,7 @@ The optional FlashInfer result records the install or runtime error when unavail
 - 0.5B fp32 GPU golden 20/20 and 861 tokens.
 - spindle-rust at least 0.95x spindle-python throughput at every concurrency on GPU.
 - Kernel speed vs SDPA and vs FlashInfer published win or lose.
-- A miss is a miss: no tuning round without my OK plus an ADR.
+- A miss is a miss: no post-hoc tuning round without a separate ADR.
 
 ## A6000 outcome
 

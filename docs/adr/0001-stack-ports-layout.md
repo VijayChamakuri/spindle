@@ -5,13 +5,13 @@
 
 ## Context
 
-M0 lays the foundation every later milestone builds on. The stack, local ports and repo layout need to be fixed early so later PRs do not relitigate them, and so the project can run on the author's Mac next to other projects without port clashes.
+M0 lays the foundation every later milestone builds on. The stack, local ports and repo layout need to be fixed early so later PRs do not relitigate them, and so the project can run locally alongside other services without port clashes.
 
 ## Decision
 
 ### Stack
 
-As in AGENTS.md section 2:
+Stack:
 
 - Core: Rust (tokio, axum, PyO3 or gRPC to workers), proptest, loom, criterion.
 - Model side: Python, PyTorch, Triton, safetensors, optional CUDA C++ kernel.

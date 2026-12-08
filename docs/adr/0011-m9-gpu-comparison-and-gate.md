@@ -3,7 +3,7 @@
 ## Decision
 
 **M9 split (M9a / M9b).**
-M9 is split into two PRs so zero GPU spend is wasted debugging scripts on a rented box. M9a builds and dry-runs the GPU comparison harness, profiler tooling, benchmark renderer, and regression gate on Mac ($0). M9b runs `bash scripts/gpu_m9.sh` on a rented NVIDIA RTX A6000, commits `results/m9/` and the GPU baseline, and publishes the write-up and `v0.1` release tag (tagged by the author).
+M9 is split into two PRs so zero GPU spend is wasted debugging scripts on a rented box. M9a builds and dry-runs the GPU comparison harness, profiler tooling, benchmark renderer, and regression gate on Mac ($0). M9b runs `bash scripts/gpu_m9.sh` on a rented GPU, commits `results/m9/` and the GPU baseline, and publishes the benchmark results.
 
 **Pinned models and engines.**
 - `Qwen/Qwen2.5-7B-Instruct` at `a09a35458c702b33eeacc393d103063234e8bc28` (`bfloat16`), downloaded once into the shared Hugging Face cache. `llama.cpp` converts that same local checkpoint on-box via `convert_hf_to_gguf.py --outtype bf16` (falling back to `f16` and recording the actual dtype; no third-party GGUF downloads).
