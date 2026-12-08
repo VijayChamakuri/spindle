@@ -402,3 +402,52 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn prefix_cache_isolates_adapter_namespaces() {
+    let pool = BlockAllocator::new(32, 4, 1).unwrap();
+    let mut s = Scheduler::new(pool, 4, 8, true, 512).unwrap();
+    let prompt = vec![1, 2, 3, 4, 5, 6, 7, 8, 9];
+    s.submit_namespaced(
+        Request {
+            id: 1,
+            prompt: prompt.clone(),
+            max_new_tokens: 1,
+        },
+        0,
+    )
+    .unwrap();
+    let (_, ext) = s.plan();
+    assert_eq!(ext[0].position, 0);
+    s.accept(1, 10, true);
+    s.finish_step();
+
+    s.submit_namespaced(
+        Request {
+            id: 2,
+            prompt: prompt.clone(),
+            max_new_tokens: 1,
+        },
+        1,
+    )
+    .unwrap();
+    let (_, ext) = s.plan();
+    assert_eq!(ext[0].position, 0);
+    s.accept(2, 11, true);
+    s.finish_step();
+
+    s.submit_namespaced(
+        Request {
+            id: 3,
+            prompt,
+            max_new_tokens: 1,
+        },
+        1,
+    )
+    .unwrap();
+    let (_, ext) = s.plan();
+    assert_eq!(ext[0].position, 8);
+    s.accept(3, 12, true);
+    s.finish_step();
+    s.check_invariants();
+}

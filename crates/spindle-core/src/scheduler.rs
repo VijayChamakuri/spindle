@@ -30,6 +30,7 @@ pub struct Request {
 
 struct Scheduled {
     id: RequestId,
+    ns: u64,
     tokens: Vec<TokenId>,
     prompt_len: usize,
     max_new_tokens: usize,
@@ -137,6 +138,10 @@ impl Scheduler {
     }
 
     pub fn submit(&mut self, request: Request) -> Result<(), SchedulerError> {
+        self.submit_namespaced(request, 0)
+    }
+
+    pub fn submit_namespaced(&mut self, request: Request, ns: u64) -> Result<(), SchedulerError> {
         let prompt_len = request.prompt.len();
         if prompt_len == 0 || request.max_new_tokens == 0 {
             return Err(SchedulerError::InvalidRequest);
@@ -163,6 +168,7 @@ impl Scheduler {
         }
         self.waiting.push_back(Scheduled {
             id: request.id,
+            ns,
             tokens: request.prompt,
             prompt_len,
             max_new_tokens: request.max_new_tokens,
@@ -299,13 +305,14 @@ impl Scheduler {
             };
             let end = request.prefill_end();
             let prefix = if self.prefix_cache {
-                self.allocator.prefix(&request.tokens[..end - 1])
+                self.allocator
+                    .prefix(request.ns, &request.tokens[..end - 1])
             } else {
                 Vec::new()
             };
             let position = prefix.len() * self.allocator.block_size();
             let chunk = (end - position).min(budget);
-            if !self.allocator.admit(request.id, prefix, chunk) {
+            if !self.allocator.admit(request.id, request.ns, prefix, chunk) {
                 break;
             }
             let mut request = self.waiting.pop_front().unwrap();
