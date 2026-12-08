@@ -375,11 +375,16 @@ impl Owner {
         self.metrics.kv_cached.set(stats.blocks_cached as i64);
         self.metrics.kv_free.set(stats.blocks_free as i64);
         self.metrics.kv_shared.set(stats.shared_references as i64);
-        let (admissions, hits, preemptions) = self.scheduler.counters();
+        let counts = self.scheduler.counters();
         for (counter, value) in [
-            (&self.metrics.admissions, admissions),
-            (&self.metrics.prefix_hits, hits),
-            (&self.metrics.preemptions, preemptions),
+            (&self.metrics.admissions, counts.admissions),
+            (&self.metrics.prefix_hits, counts.prefix_hits),
+            (&self.metrics.prompt_tokens, counts.prompt_tokens),
+            (
+                &self.metrics.cached_prompt_tokens,
+                counts.cached_prompt_tokens,
+            ),
+            (&self.metrics.preemptions, counts.preemptions),
         ] {
             counter.inc_by(value - counter.get());
         }
