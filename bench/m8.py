@@ -21,8 +21,9 @@ from latency_m3 import OFFLINE, Server, serving, write_json
 from loadgen import MAX_TOKENS, TRACE, measure, memory_snapshot, read_trace, sse_data
 from safetensors import safe_open
 from spindle_runner.config import DEFAULT_MODEL_ID, DEFAULT_MODEL_REVISION
+from spindle_runner.model import load_eos_token_ids
 from spindle_runner.runtime import download_checkpoint
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
 
 ROOT = _common.REPO
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -118,23 +119,24 @@ def merge_peft_into_hf(
 
 @torch.inference_mode()
 def hf_greedy_ids(
-    model: AutoModelForCausalLM, tok: AutoTokenizer, items: list[dict]
+    model: AutoModelForCausalLM,
+    tok: AutoTokenizer,
+    items: list[dict],
+    eos: list[int],
 ) -> list[list[int]]:
+    model.generation_config = GenerationConfig(
+        do_sample=False,
+        max_new_tokens=MAX_NEW_TOKENS,
+        eos_token_id=eos,
+        pad_token_id=eos[0],
+    )
     out = []
     for item in items:
         text = tok.apply_chat_template(
             item["messages"], tokenize=False, add_generation_prompt=True
         )
         inp = tok(text, add_special_tokens=False, return_tensors="pt")["input_ids"]
-        gen = model.generate(
-            inp,
-            max_new_tokens=MAX_NEW_TOKENS,
-            do_sample=False,
-            temperature=None,
-            top_p=None,
-            top_k=None,
-            pad_token_id=tok.eos_token_id,
-        )
+        gen = model.generate(inp, attention_mask=torch.ones_like(inp))
         out.append(gen[0, inp.shape[1] :].tolist())
     return out
 
@@ -251,6 +253,7 @@ async def bench_lora(
     trace_items = read_trace(ROOT / TRACE)
 
     ckpt = download_checkpoint(MODEL, DEFAULT_MODEL_REVISION)
+    eos = sorted(load_eos_token_ids(ckpt))
     hf_tok = AutoTokenizer.from_pretrained(str(ckpt))
     hf_base = AutoModelForCausalLM.from_pretrained(
         str(ckpt), dtype=torch.float32
@@ -258,7 +261,7 @@ async def bench_lora(
     merged_refs: dict[str, list[list[int]]] = {}
     for ad_dir in adapter_dirs[:2]:
         merged = merge_peft_into_hf(hf_base, ad_dir)
-        merged_refs[ad_dir.name] = hf_greedy_ids(merged, hf_tok, golden_items)
+        merged_refs[ad_dir.name] = hf_greedy_ids(merged, hf_tok, golden_items, eos)
         del merged
     embed_texts = ["Hello world", "Paged KV cache in Rust.", "Multi-LoRA hot swap."]
     hf_embeds = []
