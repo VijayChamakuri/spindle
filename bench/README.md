@@ -68,9 +68,9 @@ settings and timing definitions are recorded in [ADR 0005](../docs/adr/0005-m3-s
 
 ## Rented GPU comparison runbook (M9)
 
-Single unattended NVIDIA RTX A6000 session (`180` min deadline, `$1.09/hr`, `30 GB` free-disk floor). See [ADR 0011](../docs/adr/0011-m9-gpu-comparison-and-gate.md).
+Single unattended GPU session (`180` min deadline, `30 GB` free-disk floor). Set `SPINDLE_GPU_HOURLY_USD` to the rented box's USD/hr rate before starting a real run; `bash scripts/gpu_m9.sh` refuses a real run without it, while `--dry-run` works without it. See [ADR 0011](../docs/adr/0011-m9-gpu-comparison-and-gate.md) and [ADR 0012](../docs/adr/0012-m9b-a10-comparison.md).
 
-1. Launch a single-GPU NVIDIA RTX A6000 instance (Ubuntu, CUDA driver compatible with CUDA 13.2, >= 60 GB disk).
+1. Launch a single-GPU instance with >= 24 GB VRAM (Ubuntu, CUDA driver compatible with CUDA 13.2, >= 60 GB disk).
 2. SSH into the box and clone the repo at the target commit:
    ```sh
    ssh ubuntu@GPU_HOST
@@ -80,7 +80,7 @@ Single unattended NVIDIA RTX A6000 session (`180` min deadline, `$1.09/hr`, `30 
 3. Run the unattended harness inside `tmux` so an SSH drop does not abort the run:
    ```sh
    tmux new -s m9
-   bash scripts/gpu_m9.sh
+   SPINDLE_GPU_HOURLY_USD=HOURLY_RATE_USD bash scripts/gpu_m9.sh
    ```
 4. Wait for the final lines printing `SHA256`, `SCP`, elapsed minutes, and cost, then copy the tarball to your Mac:
    ```sh
@@ -88,3 +88,5 @@ Single unattended NVIDIA RTX A6000 session (`180` min deadline, `$1.09/hr`, `30 
    ```
 5. Terminate the GPU instance immediately in the provider console and verify billing stopped.
 6. Extract `m9-results.tgz` into the repo root, run `uv run --project python/spindle_runner python scripts/gen_benchmarks.py`, and run `uv run --project python/spindle_runner python scripts/bench_gate.py`.
+
+The `m9` regression baseline under `results/baseline/m9` is for an NVIDIA A10 24 GB only.
