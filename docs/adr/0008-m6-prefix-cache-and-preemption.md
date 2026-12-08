@@ -31,8 +31,8 @@ throughput-trace c16 ITL p99 with chunking on and off.
 All-on c16 throughput must reach 0.95x the same-session all-off run. The
 all-off control uses the Rust gateway and worker from `fb96c54`, with the
 same model and pool sizes. The chunk-only comparison uses M6 with cache and
-preemption enabled in both modes. Further tuning after a miss requires
-Vijay's approval and an ADR.
+preemption enabled in both modes. Further tuning after a miss requires a
+separate ADR.
 
 ## Mac outcome
 

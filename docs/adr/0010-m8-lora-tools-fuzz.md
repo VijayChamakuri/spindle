@@ -25,7 +25,7 @@ On `SIGTERM` or `SIGINT`, `AppState` sets `draining` so middleware rejects new r
 
 ## Mac outcome
 
-**Pass.** Measured on `spindle-rust` (Apple M2 CPU, Qwen/Qwen2.5-0.5B-Instruct, `float32`) from clean commit `47bf1cf` (`git_dirty: false` across all three result files, Gemini 4 Neon).
+**Pass.** Measured on `spindle-rust` (Apple M2 CPU, Qwen/Qwen2.5-0.5B-Instruct, `float32`) from clean commit `47bf1cf` (`git_dirty: false` across all three result files).
 
 - **Golden (all off):** 20/20 prompts, 861 tokens. [LoRA JSON](../../results/m8/lora.json)
 - **LoRA correctness and hot swap:** `lora_0` (20/20, 691 tokens, 19 differing from base) and `lora_1` (20/20, 978 tokens, 19 differing from base) matched manual merged HF weights token for token; mixed batch `[base, lora_0, lora_1]` matched solo runs; c8 hot swap dropped 0 requests with 0 base-token mismatches. Adapter load median: 3.14 ms (2.86 / 20.35); unload median: 1.28 ms (1.22 / 1.73).

@@ -5,7 +5,7 @@
 
 ## Context
 
-M1 builds the reference every later milestone is measured against: a Python engine that loads one small open model, runs our own forward pass with a hand-written KV cache, decodes greedily and serves an OpenAI-style chat completions endpoint. Later milestones (batching, paging, the Rust scheduler, Triton kernels) must keep its outputs token-for-token identical, so its correctness gate has to be strict and reproducible on the author's Mac.
+M1 builds the reference every later milestone is measured against: a Python engine that loads one small open model, runs a custom forward pass with a hand-written KV cache, decodes greedily and serves an OpenAI-style chat completions endpoint. Later milestones (batching, paging, the Rust scheduler, Triton kernels) must keep its outputs token-for-token identical, so its correctness gate has to be strict and reproducible on CPU.
 
 The served model is `Qwen/Qwen2.5-0.5B-Instruct` at revision `7ae557604adf67be50417f59c2c2f167def9a775`. At M1 the Hugging Face API reported it ungated with license `apache-2.0`.
 

@@ -301,7 +301,7 @@ Commands from the repository root and their output files.
 
 ## M7 Mac (Mac CPU, Apple M2, float32)
 
-**Stop rule passed.** M7 ran on Gemini 4 Neon. Measured back to back on `spindle-rust` at `18ec1b9` with 1 warmup and 3 measured runs per mode (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Speculative `ngram` matched 20/20 prompts (861 tokens). Constrained decoding validated 480/480 outputs across 24 committed schemas and 20 golden prompts.
+**Stop rule passed.** Measured back to back on `spindle-rust` at `18ec1b9` with 1 warmup and 3 measured runs per mode (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Speculative `ngram` matched 20/20 prompts (861 tokens). Constrained decoding validated 480/480 outputs across 24 committed schemas and 20 golden prompts.
 
 ### Speculative decoding (`off` vs `ngram`, K=4)
 

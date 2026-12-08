@@ -5,7 +5,7 @@
 
 ## Context
 
-Spindle's purpose is a defensible, honestly benchmarked engine. Numbers are only comparable if every run measures the same things the same way. These definitions are copied word for word from AGENTS.md section 6 so they can be cited from result files and write-ups. If they ever change, both places change together through a new ADR.
+Spindle's purpose is a defensible, honestly benchmarked engine. Numbers are only comparable if every run measures the same things the same way. These definitions are the canonical measurement rules cited from result files and write-ups; changes require a new ADR.
 
 ## Decision
 
