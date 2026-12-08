@@ -126,8 +126,20 @@ tok/s (base), 36.49 tok/s (1 adapter, 0.940x), and 41.72 tok/s (4 adapters,
 1.075x). Run `uv run --project python/spindle_runner python bench/m8.py`.
 [Mac M8 benchmarks](BENCHMARKS.md#m8-mac-mac-cpu-apple-m2-float32) · [ADR 0010](docs/adr/0010-m8-lora-tools-fuzz.md)
 
-Still planned are KV swap and rented-GPU benchmarks vs HF, vLLM, and llama.cpp
-(M9).
+M9a adds the unattended A6000 comparison harness (`scripts/gpu_m9.sh`,
+`bench/m9_run.py`, `bench/m9.py`), `ignore_eos` parity across HF/Spindle/vLLM/llama.cpp,
+profiler tooling (`py-spy`, `cargo-flamegraph`, `torch.profiler` top-20 CUDA kernels),
+the M9 GPU section in `scripts/gen_benchmarks.py`, and the `$0` regression gate
+(`scripts/bench_gate.py`, seeded `results/baseline/m8/lora.json`, PR CI check, and
+`workflow_dispatch` tarball gate `.github/workflows/bench-gate.yml`), plus M8 PR #9
+review fixes (`spindle-fake` model stamp on `results/m8/fuzz.json`, MLP LoRA targets
+test, and rejection of `use_rslora`/`use_dora`/`fan_in_fan_out`/non-`none` bias).
+Mac dry run (`bash scripts/gpu_m9.sh --dry-run`), stub vLLM/llama.cpp comparison
+tests, and regression gate tests pass with $0 spend.
+[ADR 0011](docs/adr/0011-m9-gpu-comparison-and-gate.md)
+
+Still planned are KV swap and the M9b rented-GPU benchmark run vs HF, vLLM, and
+llama.cpp plus blog write-up and v0.1 release.
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.

@@ -61,7 +61,12 @@ async def sse_data(response: httpx.Response) -> AsyncIterator[str]:
 
 
 async def request_sample(
-    client: httpx.AsyncClient, url: str, model: str, item: dict
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    item: dict,
+    *,
+    extra: dict | None = None,
 ) -> dict:
     payload = {
         "model": item.get("model", model),
@@ -71,6 +76,8 @@ async def request_sample(
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    if extra:
+        payload.update(extra)
     if "response_format" in item:
         payload["response_format"] = item["response_format"]
     sent = perf_counter()
@@ -78,6 +85,7 @@ async def request_sample(
     gaps = []
     chunks = [] if "response_format" in item else None
     tokens = None
+    prompt_tokens = None
     finish_reason = None
     async with client.stream("POST", url, json=payload) as response:
         if response.status_code != 200:
@@ -94,24 +102,31 @@ async def request_sample(
                 raise RuntimeError(f"{item['id']}: server returned a streaming error")
             if frame.get("usage") is not None:
                 tokens = frame["usage"].get("completion_tokens")
+                prompt_tokens = frame["usage"].get("prompt_tokens")
             choices = frame.get("choices", [])
             if choices:
                 choice = choices[0]
-                content = choice.get("delta", {}).get("content")
+                delta = choice.get("delta") or {}
+                content = delta.get("content")
                 if isinstance(content, str):
+                    is_framing = not content and (
+                        "role" in delta or choice.get("finish_reason") is not None
+                    )
                     if chunks is not None:
                         chunks.append(content)
                     if content and first_content is None:
                         first_content = now
-                    if last_token is not None:
-                        gaps.append((now - last_token) * 1000)
-                    last_token = now
+                    if not is_framing:
+                        if last_token is not None:
+                            gaps.append((now - last_token) * 1000)
+                        last_token = now
                 if choice.get("finish_reason") is not None:
                     finish_reason = choice["finish_reason"]
     if done is None or finish_reason is None or type(tokens) is not int or tokens < 0:
         raise ValueError(f"{item['id']}: stream missing finish reason, usage or [DONE]")
     result = {
         "id": item["id"],
+        "prompt_tokens": prompt_tokens,
         "output_tokens": tokens,
         "finish_reason": finish_reason,
         "ttft_ms": (first_content - sent) * 1000 if first_content is not None else None,
@@ -124,14 +139,20 @@ async def request_sample(
 
 
 async def closed_loop(
-    client: httpx.AsyncClient, url: str, model: str, items: list[dict], concurrency: int
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    items: list[dict],
+    concurrency: int,
+    *,
+    extra: dict | None = None,
 ) -> tuple[float, list[dict]]:
     pending = iter(enumerate(items))
     results: list[dict] = [{} for _ in items]
 
     async def worker() -> None:
         for index, item in pending:
-            results[index] = await request_sample(client, url, model, item)
+            results[index] = await request_sample(client, url, model, item, extra=extra)
 
     start = perf_counter()
     async with asyncio.TaskGroup() as group:
@@ -147,10 +168,18 @@ def percentile(ordered: list[float], p: float) -> float:
 
 
 async def measure(
-    client: httpx.AsyncClient, url: str, model: str, items: list[dict], concurrency: int
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    items: list[dict],
+    concurrency: int,
+    *,
+    extra: dict | None = None,
 ) -> dict:
     before = memory_snapshot()
-    wall, requests = await closed_loop(client, url, model, items, concurrency)
+    wall, requests = await closed_loop(
+        client, url, model, items, concurrency, extra=extra
+    )
     after = memory_snapshot()
     output_tokens = sum(row["output_tokens"] for row in requests)
     metrics = {"throughput": output_tokens / wall}

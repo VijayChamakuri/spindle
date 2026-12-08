@@ -361,7 +361,7 @@ Commands from the repository root and their output files.
 
 | Check | Outcome |
 | --- | --- |
-| API fuzzing (seeded `proptest`) | 20000 iterations in 12.26s; 0 found, 0 fixed, 0 open (22 corpus seeds) |
+| API fuzzing (seeded `proptest`) | `spindle-fake` (HTTP and parsing layers only, not model forward pass); 20000 iterations in 12.26s; 0 found, 0 fixed, 0 open (22 corpus seeds) |
 | Graceful shutdown (`SIGTERM`) | in-flight stream completed (16 tokens) in 2075.8 ms; new request HTTP 503; exit 0 |
 | Embeddings (`/v1/embeddings`) | max abs diff 0.00e+00 vs HF fp32 (limit 1e-4) |
 

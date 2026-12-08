@@ -1,0 +1,47 @@
+name: bench-gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      tarball_url:
+        description: URL to a rented-GPU results tarball (m9-results.tgz)
+        required: true
+        type: string
+      baseline_subdir:
+        description: Subdirectory under results/baseline to check (empty checks all)
+        required: false
+        default: ""
+        type: string
+      tolerance:
+        description: Relative regression tolerance (default 0.10 = 10%)
+        required: false
+        default: "0.10"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: python/spindle_runner/uv.lock
+      - name: Download candidate results tarball
+        env:
+          TARBALL_URL: ${{ inputs.tarball_url }}
+        run: curl -fsSL "$TARBALL_URL" -o /tmp/candidate-results.tgz
+      - name: Run benchmark regression gate
+        env:
+          BASELINE_SUBDIR: ${{ inputs.baseline_subdir }}
+          TOLERANCE: ${{ inputs.tolerance }}
+        run: |
+          uv run --project python/spindle_runner python scripts/bench_gate.py \
+            --baseline-dir results/baseline \
+            --subdir "$BASELINE_SUBDIR" \
+            --candidate-tarball /tmp/candidate-results.tgz \
+            --tolerance "$TOLERANCE"

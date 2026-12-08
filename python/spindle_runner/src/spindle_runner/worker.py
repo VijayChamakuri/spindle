@@ -62,6 +62,7 @@ class Extend(BaseModel):
     json_schema: dict[str, Any] | None = None
     tool_schemas: list[dict[str, Any]] | None = None
     adapter: str | None = None
+    ignore_eos: bool = False
 
 
 class Decode(BaseModel):
@@ -92,6 +93,7 @@ class Completion:
     history: list[int] = field(default_factory=list)
     constraint: ConstraintState | None = None
     adapter: str | None = None
+    ignore_eos: bool = False
 
 
 def _fake_logits(preferred: int) -> torch.Tensor:
@@ -316,6 +318,7 @@ class ModelWorker:
             "tool_mode": req.tool_choice,
             "tool_names": [t["function"]["name"] for t in req.tools] if req.tools else [],
             "adapter": req.model if req.model in adapter_names else None,
+            "ignore_eos": req.ignore_eos,
         }
 
     def step(self, batch: Step) -> dict:
@@ -488,6 +491,7 @@ class ModelWorker:
                         history=history,
                         constraint=constraint,
                         adapter=entry.adapter,
+                        ignore_eos=entry.ignore_eos,
                     )
                     tokens.append(self.accept(entry.id, token))
                 elif self.model_runner is not None:
@@ -534,7 +538,7 @@ class ModelWorker:
         state.previous = token
         state.history.append(token)
         constraint_done = state.constraint.advance(token) if state.constraint is not None else False
-        eos = token in self.eos
+        eos = False if state.ignore_eos else token in self.eos
         terminal = eos or constraint_done or state.generated == state.max_tokens
         if state.codec is not None:
             delta, stop = state.codec.push(token, terminal)

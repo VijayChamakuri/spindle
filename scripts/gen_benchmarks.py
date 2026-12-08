@@ -977,6 +977,7 @@ def mac_m8(sources: dict) -> str:
         (
             "API fuzzing (seeded `proptest`)",
             (
+                f"`{fuzz['model']['name']}` (HTTP and parsing layers only, not model forward pass); "
                 f"{int(value(fuzz, 'iterations'))} iterations in {value(fuzz, 'elapsed_s'):.2f}s; "
                 f"{int(value(fuzz, 'crashes_found'))} found, {int(value(fuzz, 'crashes_fixed'))} fixed, "
                 f"{int(value(fuzz, 'open_crashes'))} open ({int(value(fuzz, 'corpus_files'))} corpus seeds)"
@@ -1041,6 +1042,248 @@ def mac_m8(sources: dict) -> str:
     )
 
 
+def gpu_m9(root: Path = ROOT) -> str:
+    def load_opt(rel: str) -> dict | None:
+        p = root / rel
+        return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+
+    summary = load_opt("results/m9/summary.json")
+    comp = load_opt("results/m9/comparison.json")
+    assert summary and comp
+    gpu_name = summary.get("gpu") or "Unknown GPU"
+    parts = [
+        f"## M9 GPU ({gpu_name})",
+        (
+            f"Driver {summary.get('driver')}, CUDA {summary.get('cuda')}, Torch {summary.get('torch')}, "
+            f"Triton {summary.get('triton')}, vLLM {summary.get('vllm_version')}, "
+            f"llama.cpp {summary.get('llamacpp_version') or summary.get('pins', {}).get('llamacpp_tag')}, "
+            f"FlashInfer {summary.get('flashinfer_version')}. Commit `{summary['git_sha'][:7]}` "
+            f"(clean: `{not summary['git_dirty']}`). Elapsed {summary.get('elapsed_minutes', 0.0):.1f} min, "
+            f"cost ${summary.get('estimated_cost_usd', 0.0):.2f}. {link('results/m9/summary.json', 'Summary JSON')}"
+        ),
+    ]
+
+    gold_rows = []
+    for rel, label in (
+        (
+            "results/m9/golden-gpu-0.5b-fp32.json",
+            "Qwen/Qwen2.5-0.5B-Instruct (float32)",
+        ),
+        ("results/m9/golden-gpu-7b-bf16.json", "Qwen/Qwen2.5-7B-Instruct (bfloat16)"),
+    ):
+        g = load_opt(rel)
+        if g and "matched_prompts" in g:
+            gold_rows.append(
+                (
+                    label,
+                    f"{g['matched_prompts']}/{g['prompts']}",
+                    f"{g['matching_tokens']}/{g['tokens_compared']} ({g['token_match_rate']:.2%})",
+                    link(rel, "JSON"),
+                )
+            )
+    if gold_rows:
+        parts += [
+            "### Greedy goldens",
+            table(("Model", "Exact prompts", "Matching tokens", "Source"), gold_rows),
+        ]
+
+    engine_labels = (
+        ("hf-generate", "HF generate"),
+        ("spindle-rust", "Spindle Rust"),
+        ("vllm", "vLLM"),
+        ("llamacpp", "llama.cpp"),
+    )
+    comp_rows = []
+    sources: dict[str, dict] = {
+        "results/m9/comparison.json": comp,
+        "results/m9/summary.json": summary,
+    }
+    per_eng = {
+        eng: load_opt(f"results/m9/compare-{eng}.json") for eng, _ in engine_labels
+    }
+    for level in comp["concurrency"]:
+        for eng, label in engine_labels:
+            rep = per_eng.get(eng)
+            if not rep or f"throughput_c{level}" not in rep.get("metrics", {}):
+                continue
+            sources[f"results/m9/compare-{eng}.json"] = rep
+            r_hf = comp["ratios"].get(eng, {}).get("vs_hf", {}).get(str(level))
+            r_vllm = comp["ratios"].get(eng, {}).get("vs_vllm", {}).get(str(level))
+            hf_cell = f"{r_hf:.3f}x" if r_hf is not None else "—"
+            if r_vllm is None:
+                vllm_cell = "—"
+            else:
+                vllm_cell = f"{r_vllm:.3f}x" + (
+                    " **Loss**" if eng != "vllm" and r_vllm < 1.0 else ""
+                )
+            comp_rows.append(
+                (
+                    level,
+                    label,
+                    with_spread(rep, f"throughput_c{level}"),
+                    hf_cell,
+                    vllm_cell,
+                    f"p50 {with_spread(rep, f'ttft_p50_c{level}')}<br>p99 {with_spread(rep, f'ttft_p99_c{level}')}",
+                    f"p50 {with_spread(rep, f'inter_token_latency_p50_c{level}')}<br>p99 {with_spread(rep, f'inter_token_latency_p99_c{level}')}",
+                    f"{int(value(rep, f'output_tokens_c{level}'))}",
+                    link(f"results/m9/compare-{eng}.json", "JSON"),
+                )
+            )
+    mismatch_note = (
+        f"Prompt-length mismatches flagged: {len(comp.get('prompt_mismatches', []))}."
+        if comp.get("prompt_length_mismatch")
+        else "Prompt token counts matched across all engines on every prompt."
+    )
+    comp_notes = (
+        "HF generate was measured at c1 and c8 only because serial generate is too slow "
+        "for the full grid in the rental. The trace repeats prompts across runs, so "
+        "engines with a prefix cache (Spindle, vLLM, llama.cpp) get cache hits that HF "
+        "cannot. ITL excludes role-only and finish-only stream chunks; ITL values are "
+        "not directly comparable with M2 to M8 tables. Spindle runs with "
+        "`SPINDLE_ATTENTION=triton`, the paged decode kernel; M5 measured that kernel "
+        "against contiguous SDPA at kernel level only, so the comparison is end to end "
+        "and not a kernel claim. The bench gate baseline under `results/baseline/m8` "
+        "was seeded from the same run it is compared against, so its first CI result of "
+        "+0% is expected."
+    )
+    parts += [
+        "### Four-engine comparison (Qwen/Qwen2.5-7B-Instruct, bf16)",
+        mismatch_note,
+        comp_notes,
+        table(
+            (
+                "Concurrency",
+                "Engine",
+                "Output tokens/s",
+                "vs HF",
+                "vs vLLM",
+                "TTFT (ms)",
+                "ITL (ms)",
+                "Output tokens",
+                "Source",
+            ),
+            comp_rows,
+        ),
+    ]
+
+    extras = load_opt("results/m9/extras-kv-prefix-chunk.json")
+    if extras and extras.get("prefix_cache"):
+        sources["results/m9/extras-kv-prefix-chunk.json"] = extras
+        kv = extras.get("kv_waste", {})
+        if kv:
+            parts += [
+                "### Spindle 7B extras",
+                (
+                    f"KV waste (c16): paged mean {kv['paged_mean_waste']['value']:.1%} vs "
+                    f"contiguous {kv['contiguous_mean_waste']['value']:.1%}. "
+                    f"{link('results/m9/extras-kv-prefix-chunk.json', 'JSON')}"
+                ),
+            ]
+        pc_rows = [
+            (
+                key,
+                f"{row['request_hit_rate']['value']:.1%}",
+                f"{row['token_hit_rate']['value']:.1%}",
+                f"{row['ttft_p50']['value']:.2f}",
+                f"{row['ttft_p99']['value']:.2f}",
+            )
+            for key, row in sorted(extras["prefix_cache"].items())
+        ]
+        parts.append(
+            table(
+                ("Prefix mode", "Req hit", "Tok hit", "TTFT p50 (ms)", "TTFT p99 (ms)"),
+                pc_rows,
+            )
+        )
+        ch = extras.get("chunked_prefill", {})
+        if ch:
+            ch_rows = [
+                (
+                    mode,
+                    f"{row['throughput_c16']['value']:.2f}",
+                    f"{row['inter_token_latency_p99_c16']['value']:.2f}",
+                )
+                for mode, row in sorted(ch.items())
+            ]
+            parts.append(
+                table(
+                    ("Chunked prefill (c16)", "Output tokens/s", "ITL p99 (ms)"),
+                    ch_rows,
+                )
+            )
+
+    spec = load_opt("results/m9/extras-speculative.json")
+    if spec and spec.get("metrics"):
+        sources["results/m9/extras-speculative.json"] = spec
+        sp_rows = [
+            (
+                lvl,
+                with_spread(spec, f"off_throughput_c{lvl}"),
+                with_spread(spec, f"ngram_throughput_c{lvl}"),
+                with_spread(spec, f"ngram_speedup_c{lvl}", fmt=".3f", suffix="x"),
+                with_spread(spec, f"ngram_acceptance_c{lvl}", fmt=".1%"),
+            )
+            for lvl in (1, 8)
+            if f"off_throughput_c{lvl}" in spec["metrics"]
+        ]
+        if sp_rows:
+            parts.append(
+                table(
+                    (
+                        "Speculative c",
+                        "Off (tok/s)",
+                        "N-gram K=4 (tok/s)",
+                        "Speedup",
+                        "Acceptance",
+                    ),
+                    sp_rows,
+                )
+            )
+
+    kern = load_opt("results/m9/kernel-bench-gpu.json")
+    if kern and kern.get("cases"):
+        sources["results/m9/kernel-bench-gpu.json"] = kern
+        k_rows = [
+            (
+                c["batch"],
+                c["context"],
+                f"{c['spindle']['median_ms']:.4f}"
+                if c.get("spindle", {}).get("status") == "ok"
+                else "—",
+                f"{c['sdpa_flash']['median_ms']:.4f}"
+                if c.get("sdpa_flash", {}).get("status") == "ok"
+                else "—",
+                f"{c['flashinfer']['median_ms']:.4f}"
+                if c.get("flashinfer", {}).get("status") == "ok"
+                else "—",
+            )
+            for c in kern["cases"]
+        ]
+        parts += [
+            "### Decode kernel grid (Triton vs SDPA vs FlashInfer)",
+            table(
+                ("Batch", "Context", "Triton (ms)", "SDPA (ms)", "FlashInfer (ms)"),
+                k_rows,
+            ),
+        ]
+
+    prof = load_opt("results/m9/profile-spindle.json")
+    if prof:
+        sources["results/m9/profile-spindle.json"] = prof
+        links = []
+        if prof.get("worker_svg"):
+            links.append(link(prof["worker_svg"], "Worker py-spy SVG"))
+        if prof.get("gateway_svg"):
+            links.append(link(prof["gateway_svg"], "Gateway Rust flamegraph SVG"))
+        if prof.get("cuda_kernels_json"):
+            links.append(link(prof["cuda_kernels_json"], "Top-20 CUDA kernels JSON"))
+        if links:
+            parts += ["### Profiler artifacts", " · ".join(links)]
+
+    parts.append(commands(sources))
+    return "\n\n".join(parts)
+
+
 def main() -> None:
     results = {key: read(path) for key, path in HISTORICAL.items()}
     streaming = {path: read(path) for path in M3.values()}
@@ -1079,6 +1322,10 @@ def main() -> None:
     m8 = {name: f"results/m8/{name}.json" for name in ("lora", "fuzz", "shutdown")}
     if all((ROOT / path).exists() for path in m8.values()):
         sections.append(mac_m8({name: read(path) for name, path in m8.items()}))
+    if (ROOT / "results/m9/summary.json").exists() and (
+        ROOT / "results/m9/comparison.json"
+    ).exists():
+        sections.append(gpu_m9())
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 
