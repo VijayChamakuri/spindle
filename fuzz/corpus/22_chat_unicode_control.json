@@ -1,0 +1,20 @@
+{
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+    "model": "spindle-fake",
+    "messages": [
+      {
+        "role": "user",
+        "content": "\u0000\u001f\u2603hello"
+      }
+    ],
+    "stop": [
+      "\n",
+      "a",
+      "b",
+      "c",
+      "d"
+    ]
+  }
+}

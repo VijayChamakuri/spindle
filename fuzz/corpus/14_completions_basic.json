@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "path": "/v1/completions",
+  "body": {
+    "model": "spindle-fake",
+    "prompt": "hi",
+    "max_tokens": 4
+  }
+}
