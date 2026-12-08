@@ -32,7 +32,7 @@ PINS = {
     "py_spy": "0.4.4",
     "flamegraph": "0.6.15",
 }
-DEADLINE_MIN = 150
+DEADLINE_MIN = 180
 MIN_FREE_GB = 30
 HOURLY_USD = 1.09
 CONCURRENCIES = (1, 8, 16, 32)
@@ -347,14 +347,15 @@ class M9Run(m5_run.Run):
         )
 
         # Core 4-engine comparison first, before Spindle-only extras.
-        for engine, extra_args in (
-            ("spindle-rust", ()),
-            ("vllm", ("--vllm-python", str(self.vllm_python))),
+        for engine, seconds, extra_args in (
+            ("spindle-rust", 900, ()),
+            ("vllm", 900, ("--vllm-python", str(self.vllm_python))),
             (
                 "llamacpp",
+                900,
                 ("--llama-server", str(self.llama_server), "--gguf", str(self.gguf)),
             ),
-            ("hf-generate", ()),
+            ("hf-generate", 1200, ()),
         ):
             self.run_step(
                 f"compare-{engine}",
@@ -363,7 +364,7 @@ class M9Run(m5_run.Run):
                     f"compare-{engine}",
                     ("--engine", engine, "--checkpoint", ckpt7, *extra_args),
                 ),
-                900,
+                seconds,
                 output=True,
             )
         self.run_step(

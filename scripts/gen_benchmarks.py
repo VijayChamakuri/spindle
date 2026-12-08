@@ -1134,9 +1134,22 @@ def gpu_m9(root: Path = ROOT) -> str:
         if comp.get("prompt_length_mismatch")
         else "Prompt token counts matched across all engines on every prompt."
     )
+    comp_notes = (
+        "HF generate was measured at c1 and c8 only because serial generate is too slow "
+        "for the full grid in the rental. The trace repeats prompts across runs, so "
+        "engines with a prefix cache (Spindle, vLLM, llama.cpp) get cache hits that HF "
+        "cannot. ITL excludes role-only and finish-only stream chunks; ITL values are "
+        "not directly comparable with M2 to M8 tables. Spindle runs with "
+        "`SPINDLE_ATTENTION=triton`, the paged decode kernel; M5 measured that kernel "
+        "against contiguous SDPA at kernel level only, so the comparison is end to end "
+        "and not a kernel claim. The bench gate baseline under `results/baseline/m8` "
+        "was seeded from the same run it is compared against, so its first CI result of "
+        "+0% is expected."
+    )
     parts += [
         "### Four-engine comparison (Qwen/Qwen2.5-7B-Instruct, bf16)",
         mismatch_note,
+        comp_notes,
         table(
             (
                 "Concurrency",
