@@ -376,3 +376,102 @@ Commands from the repository root and their output files.
 - [lora](results/m8/lora.json) · `uv run --project python/spindle_runner python bench/m8.py` · [raw samples](results/m8/lora-samples.json)
 - [fuzz](results/m8/fuzz.json) · `uv run --project python/spindle_runner python bench/m8.py` · [raw samples](results/m8/fuzz-samples.json)
 - [shutdown](results/m8/shutdown.json) · `uv run --project python/spindle_runner python bench/m8.py` · [raw samples](results/m8/shutdown-samples.json)
+
+## M9 GPU (NVIDIA A10 24 GB)
+
+Driver 580.105.08, CUDA 13.2, Torch 2.15.0+cu132, Triton 3.9.0, vLLM 0.34.0, llama.cpp b13065, FlashInfer 0.7.6.post1. Commit `7dd46c6` (clean: `True`). Rental RENTAL_MINUTES min at $HOURLY_RATE_USD/hr (initial harness pass 44.7 min). [Summary JSON](results/m9/summary.json) · [Manual rerun JSON](results/m9/manual-rerun.json)
+
+### Greedy goldens
+
+**Miss.** Qwen/Qwen2.5-7B-Instruct (bfloat16) matched 14/20 prompts (662/834 tokens, 79.38%).
+
+| Model | Exact prompts | Matching tokens | Outcome | Source |
+| --- | --- | --- | --- | --- |
+| Qwen/Qwen2.5-0.5B-Instruct (float32) | 20/20 | 861/861 (100.00%) | Pass | [JSON](results/m9/golden-gpu-0.5b-fp32.json) |
+| Qwen/Qwen2.5-7B-Instruct (bfloat16) | 14/20 | 662/834 (79.38%) | **Miss** | [JSON](results/m9/golden-gpu-7b-bf16.json) |
+
+### Four-engine comparison (Qwen/Qwen2.5-7B-Instruct, bf16)
+
+**Miss.** Spindle Rust was slower than vLLM at every concurrency (c1: 0.974x, c8: 0.864x, c16: 0.781x, c32: 0.638x).
+
+Prompt token counts matched across all engines on every prompt.
+
+HF generate was measured at c1 and c8 only because serial generate is too slow for the full grid in the rental. The trace repeats prompts across runs, so engines with a prefix cache (Spindle, vLLM, llama.cpp) get cache hits that HF cannot. ITL excludes role-only and finish-only stream chunks; ITL values are not directly comparable with M2 to M8 tables. Spindle runs with `SPINDLE_ATTENTION=triton`, the paged decode kernel; M5 measured that kernel against contiguous SDPA at kernel level only, so the comparison is end to end and not a kernel claim. The bench gate baseline under `results/baseline/m8` was seeded from the same run it is compared against, so its first CI result of +0% is expected. The `m9` regression baseline under `results/baseline/m9` is for an NVIDIA A10 24 GB only.
+
+| Concurrency | Engine | Output tokens/s | vs HF | vs vLLM | TTFT (ms) | ITL (ms) | Output tokens | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | HF generate | 28.63 (28.45 / 28.84) | 1.000x | 0.935x **Loss** | p50 46.80 (46.38 / 47.12)<br>p99 102.88 (100.00 / 106.50) | p50 34.69 (34.43 / 34.91)<br>p99 35.84 (35.56 / 35.94) | 2048 | [JSON](results/m9/compare-hf-generate.json) |
+| 1 | Spindle Rust | 29.82 (29.73 / 29.95) | 1.042x | 0.974x **Loss** | p50 44.44 (44.17 / 46.13)<br>p99 45.95 (45.81 / 105.81) | p50 33.34 (33.07 / 33.44)<br>p99 33.89 (33.86 / 34.04) | 2048 | [JSON](results/m9/compare-spindle-rust.json) |
+| 1 | vLLM | 30.61 (30.50 / 30.70) | 1.069x | 1.000x | p50 39.86 (39.86 / 39.87)<br>p99 41.42 (41.38 / 88.36) | p50 32.54 (32.36 / 32.69)<br>p99 33.43 (33.32 / 33.56) | 2048 | [JSON](results/m9/compare-vllm.json) |
+| 1 | llama.cpp | 33.03 (32.93 / 33.07) | 1.154x | 1.079x | p50 35.57 (34.41 / 44.11)<br>p99 42.58 (38.56 / 112.45) | p50 30.13 (30.05 / 30.19)<br>p99 30.93 (30.58 / 31.19) | 2048 | [JSON](results/m9/compare-llamacpp.json) |
+| 8 | HF generate | 28.34 (28.33 / 28.35) | 1.000x | 0.124x **Loss** | p50 15825.82 (15824.16 / 15831.82)<br>p99 15962.21 (15948.49 / 15962.75) | p50 35.04 (35.03 / 35.05)<br>p99 35.70 (35.60 / 35.77) | 2048 | [JSON](results/m9/compare-hf-generate.json) |
+| 8 | Spindle Rust | 196.78 (196.77 / 196.85) | 6.944x | 0.864x **Loss** | p50 365.10 (364.67 / 365.25)<br>p99 369.40 (368.99 / 369.76) | p50 35.38 (35.38 / 35.39)<br>p99 36.19 (36.18 / 36.25) | 2048 | [JSON](results/m9/compare-spindle-rust.json) |
+| 8 | vLLM | 227.72 (227.49 / 227.74) | 8.036x | 1.000x | p50 137.76 (134.82 / 140.14)<br>p99 165.31 (163.56 / 168.06) | p50 33.19 (33.18 / 33.21)<br>p99 39.30 (39.20 / 42.27) | 2048 | [JSON](results/m9/compare-vllm.json) |
+| 8 | llama.cpp | 84.78 (84.74 / 90.42) | 2.992x | 0.372x **Loss** | p50 119.04 (109.76 / 121.72)<br>p99 129.49 (125.51 / 132.78) | p50 100.56 (100.55 / 102.40)<br>p99 101.55 (101.51 / 105.25) | 2048 | [JSON](results/m9/compare-llamacpp.json) |
+| 16 | Spindle Rust | 340.45 (340.45 / 341.00) | — | 0.781x **Loss** | p50 693.20 (692.93 / 695.35)<br>p99 705.26 (704.70 / 705.62) | p50 36.58 (36.51 / 36.59)<br>p99 37.60 (37.46 / 37.71) | 2048 | [JSON](results/m9/compare-spindle-rust.json) |
+| 16 | vLLM | 435.72 (435.69 / 435.82) | — | 1.000x | p50 190.32 (189.14 / 191.82)<br>p99 226.21 (225.95 / 228.79) | p50 33.94 (33.93 / 33.96)<br>p99 35.33 (35.02 / 35.58) | 2048 | [JSON](results/m9/compare-vllm.json) |
+| 16 | llama.cpp | 137.34 (137.33 / 187.12) | — | 0.315x **Loss** | p50 153.31 (109.24 / 158.72)<br>p99 194.37 (123.42 / 197.28) | p50 85.20 (85.00 / 85.28)<br>p99 149.38 (87.70 / 150.23) | 2048 | [JSON](results/m9/compare-llamacpp.json) |
+| 32 | Spindle Rust | 526.51 (525.71 / 526.80) | — | 0.638x **Loss** | p50 1367.82 (1367.32 / 1369.40)<br>p99 1373.46 (1372.94 / 1375.49) | p50 39.76 (39.70 / 39.84)<br>p99 41.25 (41.00 / 42.04) | 2048 | [JSON](results/m9/compare-spindle-rust.json) |
+| 32 | vLLM | 825.76 (823.97 / 831.04) | — | 1.000x | p50 292.38 (279.40 / 365.34)<br>p99 366.51 (354.31 / 375.28) | p50 33.27 (33.19 / 33.33)<br>p99 36.78 (35.63 / 110.70) | 2048 | [JSON](results/m9/compare-vllm.json) |
+| 32 | llama.cpp | 384.71 (384.11 / 393.80) | — | 0.466x **Loss** | p50 227.11 (178.94 / 227.72)<br>p99 251.39 (202.98 / 251.88) | p50 79.55 (79.42 / 79.58)<br>p99 140.01 (81.40 / 140.94) | 2048 | [JSON](results/m9/compare-llamacpp.json) |
+
+Manual rerun: `build-llamacpp`, `convert-gguf`, `compare-vllm`, `compare-llamacpp`, and `summarize-compare` were rerun by hand on the same A10 box (with `llama-server` built for `sm_80`) after two harness bugs; see [manual-rerun.json](results/m9/manual-rerun.json). CPU overlap: `convert-gguf` ran during `extras-kv-prefix-chunk`, so the chunked-prefill numbers below shared CPU with GGUF conversion. These NVIDIA A10 24 GB numbers are not comparable to the M5 NVIDIA RTX A6000 section.
+
+### Spindle 7B extras
+
+KV waste (c16): paged mean 9.4% vs contiguous 26.3%. [JSON](results/m9/extras-kv-prefix-chunk.json)
+
+| Prefix mode | Req hit | Tok hit | TTFT p50 (ms) | TTFT p99 (ms) |
+| --- | --- | --- | --- | --- |
+| cache-off_c1 | 0.0% | 0.0% | 142.99 | 151.44 |
+| cache-off_c16 | 0.0% | 0.0% | 3613.59 | 4734.19 |
+| cache-off_c8 | 0.0% | 0.0% | 2169.22 | 3623.07 |
+| cache-on_c1 | 100.0% | 98.3% | 46.04 | 46.92 |
+| cache-on_c16 | 100.0% | 98.3% | 646.70 | 730.93 |
+| cache-on_c8 | 100.0% | 98.3% | 322.91 | 382.62 |
+
+| Chunked prefill (c16) | Output tokens/s | ITL p99 (ms) |
+| --- | --- | --- |
+| chunk-off | 284.08 | 82.56 |
+| chunk-on | 288.19 | 79.43 |
+
+| Speculative c | Off (tok/s) | N-gram K=4 (tok/s) | Speedup | Acceptance |
+| --- | --- | --- | --- | --- |
+| 1 | 29.58 (29.39 / 29.68) | 31.53 (31.45 / 31.56) | 1.066x (1.063 / 1.067) | 31.5% (31.3% / 31.5%) |
+| 8 | 166.80 (166.24 / 167.18) | 162.68 (162.68 / 162.84) | 0.975x (0.975 / 0.976) **Loss** | 31.7% (31.7% / 31.7%) |
+
+### Decode kernel grid (Triton vs SDPA vs FlashInfer)
+
+**Miss.** Triton paged decode was slower than SDPA flash in 12/12 cases and slower than FlashInfer in 11/12 cases.
+
+| Batch | Context | Triton (ms) | SDPA (ms) | SDPA / Triton | FlashInfer (ms) | FlashInfer / Triton |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 512 | 0.0269 | 0.0267 | 0.990x **Loss** | 0.0287 | 1.067x |
+| 1 | 2048 | 0.0898 | 0.0272 | 0.303x **Loss** | 0.0288 | 0.320x **Loss** |
+| 1 | 8192 | 0.5191 | 0.0527 | 0.102x **Loss** | 0.0472 | 0.091x **Loss** |
+| 8 | 512 | 0.0448 | 0.0295 | 0.658x **Loss** | 0.0322 | 0.719x **Loss** |
+| 8 | 2048 | 0.1815 | 0.0833 | 0.459x **Loss** | 0.0845 | 0.465x **Loss** |
+| 8 | 8192 | 0.8322 | 0.2728 | 0.328x **Loss** | 0.2768 | 0.333x **Loss** |
+| 32 | 512 | 0.1718 | 0.0842 | 0.490x **Loss** | 0.0795 | 0.463x **Loss** |
+| 32 | 2048 | 0.8236 | 0.3608 | 0.438x **Loss** | 0.2723 | 0.331x **Loss** |
+| 32 | 8192 | 3.8205 | 1.3640 | 0.357x **Loss** | 1.0465 | 0.274x **Loss** |
+| 64 | 512 | 0.3865 | 0.2251 | 0.583x **Loss** | 0.1534 | 0.397x **Loss** |
+| 64 | 2048 | 2.2807 | 0.7104 | 0.311x **Loss** | 0.5495 | 0.241x **Loss** |
+| 64 | 8192 | 10.2722 | 2.8094 | 0.274x **Loss** | 2.0899 | 0.203x **Loss** |
+
+### Profiler artifacts
+
+**Miss.** Failed to write worker py-spy SVG and gateway Rust flamegraph SVG (recorded as `null` in `results/m9/profile-spindle.json`). [Top-20 CUDA kernels JSON](results/m9/profile/cuda-kernels-top20.json)
+
+Commands from the repository root and their output files.
+
+- [comparison](results/m9/comparison.json) · `manual rerun, see results/m9/manual-rerun.json` · raw samples are in the same file
+- [summary](results/m9/summary.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file
+- [compare-hf-generate](results/m9/compare-hf-generate.json) · `bash scripts/gpu_m9.sh` · [raw samples](results/m9/compare-hf-generate-samples.json)
+- [compare-spindle-rust](results/m9/compare-spindle-rust.json) · `bash scripts/gpu_m9.sh` · [raw samples](results/m9/compare-spindle-rust-samples.json)
+- [compare-vllm](results/m9/compare-vllm.json) · `manual rerun, see results/m9/manual-rerun.json` · [raw samples](results/m9/compare-vllm-samples.json)
+- [compare-llamacpp](results/m9/compare-llamacpp.json) · `manual rerun, see results/m9/manual-rerun.json` · [raw samples](results/m9/compare-llamacpp-samples.json)
+- [extras-kv-prefix-chunk](results/m9/extras-kv-prefix-chunk.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file
+- [extras-speculative](results/m9/extras-speculative.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file
+- [kernel-bench-gpu](results/m9/kernel-bench-gpu.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file
+- [profile-spindle](results/m9/profile-spindle.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file

@@ -52,7 +52,7 @@ def table(headers: tuple[str, ...], rows: list[tuple]) -> str:
 
 def commands(sources: dict[str, dict]) -> str:
     lines = [
-        f"- {link(path, Path(path).stem)} · `{result['command']}`"
+        f"- {link(path, Path(path).stem)} · `{result.get('command') or 'manual rerun, see results/m9/manual-rerun.json'}`"
         + (
             f" · {link(result['raw_samples_path'], 'raw samples')}"
             if result.get("raw_samples_path", path) != path
@@ -1049,21 +1049,41 @@ def gpu_m9(root: Path = ROOT) -> str:
 
     summary = load_opt("results/m9/summary.json")
     comp = load_opt("results/m9/comparison.json")
+    manual = load_opt("results/m9/manual-rerun.json")
     assert summary and comp
-    gpu_name = summary.get("gpu") or "Unknown GPU"
+    gpu_name = (manual or summary).get("gpu") or "Unknown GPU"
+    gpu_heading = "NVIDIA A10 24 GB" if gpu_name == "NVIDIA A10" else gpu_name
+    if manual:
+        rate, mins = manual.get("hourly_usd"), manual.get("rental_minutes")
+        if isinstance(rate, (int, float)) and isinstance(mins, (int, float)):
+            cost_str = (
+                f"Rental {mins:.1f} min at ${rate:.2f}/hr (${(mins / 60) * rate:.2f})"
+            )
+        else:
+            cost_str = f"Rental {mins} min at ${rate}/hr (initial harness pass {summary.get('elapsed_minutes', 0.0):.1f} min)"
+        header_links = (
+            f"{link('results/m9/summary.json', 'Summary JSON')} · "
+            f"{link('results/m9/manual-rerun.json', 'Manual rerun JSON')}"
+        )
+    else:
+        cost_str = (
+            f"Elapsed {summary.get('elapsed_minutes', 0.0):.1f} min, "
+            f"cost ${summary.get('estimated_cost_usd', 0.0):.2f}"
+        )
+        header_links = link("results/m9/summary.json", "Summary JSON")
     parts = [
-        f"## M9 GPU ({gpu_name})",
+        f"## M9 GPU ({gpu_heading})",
         (
             f"Driver {summary.get('driver')}, CUDA {summary.get('cuda')}, Torch {summary.get('torch')}, "
             f"Triton {summary.get('triton')}, vLLM {summary.get('vllm_version')}, "
             f"llama.cpp {summary.get('llamacpp_version') or summary.get('pins', {}).get('llamacpp_tag')}, "
             f"FlashInfer {summary.get('flashinfer_version')}. Commit `{summary['git_sha'][:7]}` "
-            f"(clean: `{not summary['git_dirty']}`). Elapsed {summary.get('elapsed_minutes', 0.0):.1f} min, "
-            f"cost ${summary.get('estimated_cost_usd', 0.0):.2f}. {link('results/m9/summary.json', 'Summary JSON')}"
+            f"(clean: `{not summary['git_dirty']}`). {cost_str}. {header_links}"
         ),
     ]
 
     gold_rows = []
+    gold_misses = []
     for rel, label in (
         (
             "results/m9/golden-gpu-0.5b-fp32.json",
@@ -1073,19 +1093,31 @@ def gpu_m9(root: Path = ROOT) -> str:
     ):
         g = load_opt(rel)
         if g and "matched_prompts" in g:
+            outcome = "Pass" if g["matched_prompts"] == g["prompts"] else "**Miss**"
+            if g["matched_prompts"] != g["prompts"]:
+                gold_misses.append(
+                    f"{label} matched {g['matched_prompts']}/{g['prompts']} prompts "
+                    f"({g['matching_tokens']}/{g['tokens_compared']} tokens, {g['token_match_rate']:.2%})"
+                )
             gold_rows.append(
                 (
                     label,
                     f"{g['matched_prompts']}/{g['prompts']}",
                     f"{g['matching_tokens']}/{g['tokens_compared']} ({g['token_match_rate']:.2%})",
+                    outcome,
                     link(rel, "JSON"),
                 )
             )
     if gold_rows:
-        parts += [
-            "### Greedy goldens",
-            table(("Model", "Exact prompts", "Matching tokens", "Source"), gold_rows),
-        ]
+        parts += ["### Greedy goldens"]
+        if gold_misses:
+            parts.append("**Miss.** " + "; ".join(gold_misses) + ".")
+        parts.append(
+            table(
+                ("Model", "Exact prompts", "Matching tokens", "Outcome", "Source"),
+                gold_rows,
+            )
+        )
 
     engine_labels = (
         ("hf-generate", "HF generate"),
@@ -1101,6 +1133,7 @@ def gpu_m9(root: Path = ROOT) -> str:
     per_eng = {
         eng: load_opt(f"results/m9/compare-{eng}.json") for eng, _ in engine_labels
     }
+    spindle_vllm = []
     for level in comp["concurrency"]:
         for eng, label in engine_labels:
             rep = per_eng.get(eng)
@@ -1109,6 +1142,8 @@ def gpu_m9(root: Path = ROOT) -> str:
             sources[f"results/m9/compare-{eng}.json"] = rep
             r_hf = comp["ratios"].get(eng, {}).get("vs_hf", {}).get(str(level))
             r_vllm = comp["ratios"].get(eng, {}).get("vs_vllm", {}).get(str(level))
+            if eng == "spindle-rust" and r_vllm is not None:
+                spindle_vllm.append((level, r_vllm))
             hf_cell = f"{r_hf:.3f}x" if r_hf is not None else "—"
             if r_vllm is None:
                 vllm_cell = "—"
@@ -1134,6 +1169,12 @@ def gpu_m9(root: Path = ROOT) -> str:
         if comp.get("prompt_length_mismatch")
         else "Prompt token counts matched across all engines on every prompt."
     )
+    comp_miss = (
+        f"**Miss.** Spindle Rust was slower than vLLM at every concurrency "
+        f"({', '.join(f'c{lvl}: {r:.3f}x' for lvl, r in spindle_vllm)})."
+        if spindle_vllm and all(r < 1.0 for _, r in spindle_vllm)
+        else ""
+    )
     comp_notes = (
         "HF generate was measured at c1 and c8 only because serial generate is too slow "
         "for the full grid in the rental. The trace repeats prompts across runs, so "
@@ -1144,12 +1185,26 @@ def gpu_m9(root: Path = ROOT) -> str:
         "against contiguous SDPA at kernel level only, so the comparison is end to end "
         "and not a kernel claim. The bench gate baseline under `results/baseline/m8` "
         "was seeded from the same run it is compared against, so its first CI result of "
-        "+0% is expected."
+        "+0% is expected. The `m9` regression baseline under `results/baseline/m9` is "
+        "for an NVIDIA A10 24 GB only."
+    )
+    post_table_notes = []
+    if manual:
+        post_table_notes.append(
+            f"Manual rerun: `build-llamacpp`, `convert-gguf`, `compare-vllm`, `compare-llamacpp`, "
+            f"and `summarize-compare` were rerun by hand on the same A10 box (with `llama-server` "
+            f"built for `sm_80`) after two harness bugs; see {link('results/m9/manual-rerun.json', 'manual-rerun.json')}."
+        )
+        post_table_notes.append(
+            "CPU overlap: `convert-gguf` ran during `extras-kv-prefix-chunk`, so the chunked-prefill "
+            "numbers below shared CPU with GGUF conversion."
+        )
+    post_table_notes.append(
+        f"These {gpu_heading} numbers are not comparable to the M5 NVIDIA RTX A6000 section."
     )
     parts += [
         "### Four-engine comparison (Qwen/Qwen2.5-7B-Instruct, bf16)",
-        mismatch_note,
-        comp_notes,
+        *(x for x in (comp_miss, mismatch_note, comp_notes) if x),
         table(
             (
                 "Concurrency",
@@ -1164,6 +1219,7 @@ def gpu_m9(root: Path = ROOT) -> str:
             ),
             comp_rows,
         ),
+        " ".join(post_table_notes),
     ]
 
     extras = load_opt("results/m9/extras-kv-prefix-chunk.json")
@@ -1215,17 +1271,22 @@ def gpu_m9(root: Path = ROOT) -> str:
     spec = load_opt("results/m9/extras-speculative.json")
     if spec and spec.get("metrics"):
         sources["results/m9/extras-speculative.json"] = spec
-        sp_rows = [
-            (
-                lvl,
-                with_spread(spec, f"off_throughput_c{lvl}"),
-                with_spread(spec, f"ngram_throughput_c{lvl}"),
-                with_spread(spec, f"ngram_speedup_c{lvl}", fmt=".3f", suffix="x"),
-                with_spread(spec, f"ngram_acceptance_c{lvl}", fmt=".1%"),
+        sp_rows = []
+        for lvl in (1, 8):
+            if f"off_throughput_c{lvl}" not in spec["metrics"]:
+                continue
+            sp_cell = with_spread(spec, f"ngram_speedup_c{lvl}", fmt=".3f", suffix="x")
+            if value(spec, f"ngram_speedup_c{lvl}") < 1.0:
+                sp_cell += " **Loss**"
+            sp_rows.append(
+                (
+                    lvl,
+                    with_spread(spec, f"off_throughput_c{lvl}"),
+                    with_spread(spec, f"ngram_throughput_c{lvl}"),
+                    sp_cell,
+                    with_spread(spec, f"ngram_acceptance_c{lvl}", fmt=".1%"),
+                )
             )
-            for lvl in (1, 8)
-            if f"off_throughput_c{lvl}" in spec["metrics"]
-        ]
         if sp_rows:
             parts.append(
                 table(
@@ -1243,26 +1304,56 @@ def gpu_m9(root: Path = ROOT) -> str:
     kern = load_opt("results/m9/kernel-bench-gpu.json")
     if kern and kern.get("cases"):
         sources["results/m9/kernel-bench-gpu.json"] = kern
-        k_rows = [
-            (
-                c["batch"],
-                c["context"],
-                f"{c['spindle']['median_ms']:.4f}"
-                if c.get("spindle", {}).get("status") == "ok"
-                else "—",
-                f"{c['sdpa_flash']['median_ms']:.4f}"
-                if c.get("sdpa_flash", {}).get("status") == "ok"
-                else "—",
-                f"{c['flashinfer']['median_ms']:.4f}"
-                if c.get("flashinfer", {}).get("status") == "ok"
-                else "—",
+        k_rows = []
+        sdpa_losses = 0
+        fi_losses = 0
+        total_cases = len(kern["cases"])
+        for c in kern["cases"]:
+            sp_ok = c.get("spindle", {}).get("status") == "ok"
+            sd_ok = c.get("sdpa_flash", {}).get("status") == "ok"
+            fi_ok = c.get("flashinfer", {}).get("status") == "ok"
+            sp_ms = c["spindle"]["median_ms"] if sp_ok else None
+            sd_ms = c["sdpa_flash"]["median_ms"] if sd_ok else None
+            fi_ms = c["flashinfer"]["median_ms"] if fi_ok else None
+            sd_ratio = sd_ms / sp_ms if sp_ms and sd_ms else None
+            fi_ratio = fi_ms / sp_ms if sp_ms and fi_ms else None
+            if sd_ratio is not None and sd_ratio < 1.0:
+                sdpa_losses += 1
+            if fi_ratio is not None and fi_ratio < 1.0:
+                fi_losses += 1
+            k_rows.append(
+                (
+                    c["batch"],
+                    c["context"],
+                    f"{sp_ms:.4f}" if sp_ms is not None else "—",
+                    f"{sd_ms:.4f}" if sd_ms is not None else "—",
+                    f"{sd_ratio:.3f}x" + (" **Loss**" if sd_ratio < 1.0 else "")
+                    if sd_ratio is not None
+                    else "—",
+                    f"{fi_ms:.4f}" if fi_ms is not None else "—",
+                    f"{fi_ratio:.3f}x" + (" **Loss**" if fi_ratio < 1.0 else "")
+                    if fi_ratio is not None
+                    else "—",
+                )
             )
-            for c in kern["cases"]
-        ]
+        kern_summary = (
+            f"**Miss.** Triton paged decode was slower than SDPA flash in "
+            f"{sdpa_losses}/{total_cases} cases and slower than FlashInfer in "
+            f"{fi_losses}/{total_cases} cases."
+        )
         parts += [
             "### Decode kernel grid (Triton vs SDPA vs FlashInfer)",
+            kern_summary,
             table(
-                ("Batch", "Context", "Triton (ms)", "SDPA (ms)", "FlashInfer (ms)"),
+                (
+                    "Batch",
+                    "Context",
+                    "Triton (ms)",
+                    "SDPA (ms)",
+                    "SDPA / Triton",
+                    "FlashInfer (ms)",
+                    "FlashInfer / Triton",
+                ),
                 k_rows,
             ),
         ]
@@ -1271,14 +1362,27 @@ def gpu_m9(root: Path = ROOT) -> str:
     if prof:
         sources["results/m9/profile-spindle.json"] = prof
         links = []
+        missing_svgs = []
         if prof.get("worker_svg"):
             links.append(link(prof["worker_svg"], "Worker py-spy SVG"))
+        else:
+            missing_svgs.append("worker py-spy SVG")
         if prof.get("gateway_svg"):
             links.append(link(prof["gateway_svg"], "Gateway Rust flamegraph SVG"))
+        else:
+            missing_svgs.append("gateway Rust flamegraph SVG")
         if prof.get("cuda_kernels_json"):
             links.append(link(prof["cuda_kernels_json"], "Top-20 CUDA kernels JSON"))
+        prof_lines = []
+        if missing_svgs:
+            prof_lines.append(
+                f"**Miss.** Failed to write {' and '.join(missing_svgs)} "
+                "(recorded as `null` in `results/m9/profile-spindle.json`)."
+            )
         if links:
-            parts += ["### Profiler artifacts", " · ".join(links)]
+            prof_lines.append(" · ".join(links))
+        if prof_lines:
+            parts += ["### Profiler artifacts", " ".join(prof_lines)]
 
     parts.append(commands(sources))
     return "\n\n".join(parts)

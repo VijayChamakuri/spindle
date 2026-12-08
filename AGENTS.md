@@ -138,8 +138,23 @@ Mac dry run (`bash scripts/gpu_m9.sh --dry-run`), stub vLLM/llama.cpp comparison
 tests, and regression gate tests pass with $0 spend.
 [ADR 0011](docs/adr/0011-m9-gpu-comparison-and-gate.md)
 
-Still planned are KV swap and the M9b rented-GPU benchmark run vs HF, vLLM, and
-llama.cpp plus blog write-up and v0.1 release.
+M9b ran the GPU comparison on a rented `NVIDIA A10` 24 GB (`23028 MiB`, clean
+commit `7dd46c6`; no A6000 available) with manual reruns of `build-llamacpp`
+(`sm_80`), `convert-gguf`, `compare-vllm`, `compare-llamacpp`, and
+`summarize-compare` after two harness bugs (`results/m9/manual-rerun.json`),
+fixed all four harness bugs (checkpoint file mismatch, missing
+`-DCMAKE_CUDA_ARCHITECTURES`, `SPINDLE_GPU_HOURLY_USD` env rate, and unchecked
+profiler exit codes), seeded the A10-only `results/baseline/m9` regression gate,
+and published `BENCHMARKS.md` M9. Headline A10 results on `Qwen/Qwen2.5-7B-Instruct`
+BF16: 0.5B FP32 golden passed `20/20` (`861/861`); 7B BF16 golden missed at
+`14/20` (`662/834`); Spindle Rust beat HF (`6.944x` at c8) and llama.cpp at
+c8–c32 (`196.78 / 340.45 / 526.51` tok/s) but missed against vLLM at every
+concurrency (`0.974x` c1 to `0.638x` c32); Triton paged decode missed against
+SDPA flash (`12/12`) and FlashInfer (`11/12`); flamegraph SVGs were not written
+(`torch.profiler` top-20 CUDA kernels captured).
+[A10 M9 benchmarks](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) · [ADR 0012](docs/adr/0012-m9b-a10-comparison.md)
+
+Still planned are KV swap, blog write-up, and the author-tagged v0.1 release.
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.
