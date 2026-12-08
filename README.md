@@ -36,7 +36,7 @@ flowchart LR
     sched -->|batch| run
     run --> kern
     run --> samp
-    samp -->|tokens (SSE)| gw
+    samp -->|"tokens (SSE)"| gw
     sched --> prom
     bench -->|load| gw
 ```
