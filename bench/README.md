@@ -65,3 +65,26 @@ uv run --project python/spindle_runner python scripts/gen_benchmarks.py
 The driver uses float32 CPU weights from the cache, the same chat template
 and greedy token cap for both engines, and the frozen throughput trace. The
 settings and timing definitions are recorded in [ADR 0005](../docs/adr/0005-m3-streaming-metrics-latency.md).
+
+## Rented GPU comparison runbook (M9)
+
+Single unattended NVIDIA RTX A6000 session (`150` min deadline, `$1.09/hr`, `30 GB` free-disk floor). See [ADR 0011](../docs/adr/0011-m9-gpu-comparison-and-gate.md).
+
+1. Launch a single-GPU NVIDIA RTX A6000 instance (Ubuntu, CUDA driver compatible with CUDA 13.2, >= 60 GB disk).
+2. SSH into the box and clone the repo at the target commit:
+   ```sh
+   ssh ubuntu@GPU_HOST
+   git clone https://github.com/VijayChamakuri/spindle.git
+   cd spindle
+   ```
+3. Run the unattended harness inside `tmux` so an SSH drop does not abort the run:
+   ```sh
+   tmux new -s m9
+   bash scripts/gpu_m9.sh
+   ```
+4. Wait for the final lines printing `SHA256`, `SCP`, elapsed minutes, and cost, then copy the tarball to your Mac:
+   ```sh
+   scp ubuntu@GPU_HOST:~/m9-results.tgz .
+   ```
+5. Terminate the GPU instance immediately in the provider console and verify billing stopped.
+6. Extract `m9-results.tgz` into the repo root, run `uv run --project python/spindle_runner python scripts/gen_benchmarks.py`, and run `uv run --project python/spindle_runner python scripts/bench_gate.py`.
