@@ -1027,6 +1027,7 @@ dependencies = [
  "axum",
  "http-body-util",
  "prometheus",
+ "proptest",
  "reqwest",
  "serde",
  "serde_json",

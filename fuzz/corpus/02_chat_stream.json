@@ -1,0 +1,18 @@
+{
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+    "model": "spindle-fake",
+    "messages": [
+      {
+        "role": "user",
+        "content": "hi"
+      }
+    ],
+    "max_tokens": 4,
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    }
+  }
+}
