@@ -1055,20 +1055,24 @@ def gpu_m9(root: Path = ROOT) -> str:
     gpu_heading = "NVIDIA A10 24 GB" if gpu_name == "NVIDIA A10" else gpu_name
     if manual:
         rate, mins = manual.get("hourly_usd"), manual.get("rental_minutes")
-        if isinstance(rate, (int, float)) and isinstance(mins, (int, float)):
+        if rate is None or mins is None:
             cost_str = (
-                f"Rental {mins:.1f} min at ${rate:.2f}/hr (${(mins / 60) * rate:.2f})"
+                f", initial harness pass {summary.get('elapsed_minutes', 0.0):.1f} min. "
+                "Rental cost not recorded (not yet invoiced)."
             )
         else:
-            cost_str = f"Rental {mins} min at ${rate}/hr (initial harness pass {summary.get('elapsed_minutes', 0.0):.1f} min)"
+            cost_str = (
+                f". Rental {mins:.1f} min at ${rate:.2f}/hr "
+                f"(${(mins / 60) * rate:.2f})."
+            )
         header_links = (
             f"{link('results/m9/summary.json', 'Summary JSON')} · "
             f"{link('results/m9/manual-rerun.json', 'Manual rerun JSON')}"
         )
     else:
         cost_str = (
-            f"Elapsed {summary.get('elapsed_minutes', 0.0):.1f} min, "
-            f"cost ${summary.get('estimated_cost_usd', 0.0):.2f}"
+            f". Elapsed {summary.get('elapsed_minutes', 0.0):.1f} min, "
+            f"cost ${summary.get('estimated_cost_usd', 0.0):.2f}."
         )
         header_links = link("results/m9/summary.json", "Summary JSON")
     parts = [
@@ -1078,7 +1082,7 @@ def gpu_m9(root: Path = ROOT) -> str:
             f"Triton {summary.get('triton')}, vLLM {summary.get('vllm_version')}, "
             f"llama.cpp {summary.get('llamacpp_version') or summary.get('pins', {}).get('llamacpp_tag')}, "
             f"FlashInfer {summary.get('flashinfer_version')}. Commit `{summary['git_sha'][:7]}` "
-            f"(clean: `{not summary['git_dirty']}`). {cost_str}. {header_links}"
+            f"(clean: `{not summary['git_dirty']}`){cost_str} {header_links}"
         ),
     ]
 
