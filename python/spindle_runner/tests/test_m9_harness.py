@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
@@ -108,7 +110,8 @@ def test_dry_run_prints_ordered_stages_and_deadline() -> None:
         check=True,
     )
     out = proc.stdout
-    assert "global deadline 150 min" in out
+    assert "global deadline 180 min" in out
+    assert "[20m] compare-hf-generate" in out
     assert m9_run.MODEL_7["revision"] in out
     order = [
         "system-disk-check",
@@ -127,6 +130,25 @@ def test_dry_run_prints_ordered_stages_and_deadline() -> None:
     ]
     positions = [out.index(stage) for stage in order]
     assert positions == sorted(positions)
+
+
+def test_stop_process_group_kills_sigterm_trapping_group() -> None:
+    async def run() -> int:
+        proc = await asyncio.create_subprocess_exec(
+            "bash",
+            "-c",
+            "trap '' TERM; sleep 60 & wait",
+            start_new_session=True,
+        )
+        await asyncio.sleep(0.1)
+        elapsed = await m9.stop_process_group(proc, timeout=0.3)
+        assert proc.returncode is not None
+        assert elapsed >= 0.25
+        return proc.pid
+
+    pid = asyncio.run(run())
+    with pytest.raises(ProcessLookupError):
+        os.killpg(pid, 0)
 
 
 def test_compare_client_against_vllm_and_llamacpp_stubs(tmp_path: Path) -> None:
@@ -324,3 +346,8 @@ def test_gen_benchmarks_m9_fixture(tmp_path: Path) -> None:
         and "cuda-kernels-top20.json" in md
     )
     assert "FlashInfer (ms)" in md
+    assert "HF generate was measured at c1 and c8 only" in md
+    assert "prefix cache (Spindle, vLLM, llama.cpp)" in md
+    assert "not directly comparable with M2 to M8 tables" in md
+    assert "SPINDLE_ATTENTION=triton" in md
+    assert "results/baseline/m8" in md

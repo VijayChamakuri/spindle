@@ -68,7 +68,7 @@ settings and timing definitions are recorded in [ADR 0005](../docs/adr/0005-m3-s
 
 ## Rented GPU comparison runbook (M9)
 
-Single unattended NVIDIA RTX A6000 session (`150` min deadline, `$1.09/hr`, `30 GB` free-disk floor). See [ADR 0011](../docs/adr/0011-m9-gpu-comparison-and-gate.md).
+Single unattended NVIDIA RTX A6000 session (`180` min deadline, `$1.09/hr`, `30 GB` free-disk floor). See [ADR 0011](../docs/adr/0011-m9-gpu-comparison-and-gate.md).
 
 1. Launch a single-GPU NVIDIA RTX A6000 instance (Ubuntu, CUDA driver compatible with CUDA 13.2, >= 60 GB disk).
 2. SSH into the box and clone the repo at the target commit:

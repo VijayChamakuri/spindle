@@ -4,11 +4,13 @@ import argparse
 import asyncio
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
+from time import monotonic
 
 import _common
 import httpx
@@ -19,8 +21,12 @@ from loadgen import MAX_TOKENS, TRACE, closed_loop, measure, read_trace
 from spindle_runner.runtime import download_checkpoint
 
 LEVELS = m9_run.CONCURRENCIES
+HF_LEVELS = (1, 8)
 WARMUPS = 1
 RUNS = 3
+LLAMA_CTX = 65536
+LLAMA_SLOTS = 32
+GPU_MEM_LIMIT_MIB = 2000
 SHARED_TRACE = Path("bench/prompts/shared_prefix_v1.jsonl")
 ENGINES = ("hf-generate", "spindle-rust", "vllm", "llamacpp")
 
@@ -86,8 +92,10 @@ async def compare_client(
         "engine": engine,
         "trace": Path(TRACE).as_posix(),
         "concurrency": list(levels),
+        "concurrencies": list(levels),
         "warmup_rounds": warmups,
         "runs": runs,
+        "runs_per_cell": {"warmup": warmups, "measured": runs},
         "ignore_eos": ignore_eos,
         "prompt_tokens_by_id": prompt_lengths,
         "metrics": metrics,
@@ -199,6 +207,59 @@ async def wait_ready(url: str, timeout: float = 300.0) -> None:
     raise RuntimeError(f"server not ready at {url}")
 
 
+async def stop_process_group(
+    proc: asyncio.subprocess.Process, timeout: float = 30.0
+) -> float:
+    started = monotonic()
+    if proc.returncode is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout)
+        except TimeoutError:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+    return monotonic() - started
+
+
+async def wait_gpu_free(
+    engine: str,
+    *,
+    limit_mib: int = GPU_MEM_LIMIT_MIB,
+    timeout: float = 60.0,
+    interval: float = 2.0,
+) -> int:
+    deadline = monotonic() + timeout
+    used = -1
+    while True:
+        proc = await asyncio.create_subprocess_exec(
+            "nvidia-smi",
+            "--query-gpu=memory.used",
+            "--format=csv,noheader,nounits",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"{engine}: nvidia-smi memory check failed: {err.decode(errors='replace').strip()}"
+            )
+        lines = [line.strip() for line in out.decode().splitlines() if line.strip()]
+        used = max(int(line) for line in lines)
+        if used < limit_mib:
+            return used
+        if monotonic() >= deadline:
+            raise RuntimeError(
+                f"{engine}: GPU memory still {used} MiB in use after {int(timeout)}s (limit {limit_mib} MiB)"
+            )
+        await asyncio.sleep(interval)
+
+
 async def run_compare_engine(
     engine: str,
     output: Path,
@@ -207,10 +268,15 @@ async def run_compare_engine(
     vllm_python: str | None = None,
     llama_server: str | None = None,
     gguf: str | None = None,
+    dry: bool = False,
 ) -> None:
     items = read_trace(_common.REPO / TRACE)
     model_name = m9_run.MODEL_7["name"]
-    async with AsyncExitStack() as stack:
+    levels = HF_LEVELS if engine == "hf-generate" else LEVELS
+    extra_meta: dict[str, object] = {}
+    stack = AsyncExitStack()
+    shutdown_s = 0.0
+    try:
         if engine == "spindle-rust":
             base = await stack.enter_async_context(serve_spindle("compare"))
             url = base + "/v1/chat/completions"
@@ -239,12 +305,14 @@ async def run_compare_engine(
                 "4096",
                 "--gpu-memory-utilization",
                 "0.9",
+                start_new_session=True,
             )
-            stack.callback(proc.terminate)
+            stack.push_async_callback(stop_process_group, proc)
             await wait_ready("http://127.0.0.1:8804/health", 300)
             url = "http://127.0.0.1:8804/v1/chat/completions"
         elif engine == "llamacpp":
             assert llama_server and gguf
+            extra_meta["ctx_per_slot"] = LLAMA_CTX // LLAMA_SLOTS
             proc = await asyncio.create_subprocess_exec(
                 llama_server,
                 "--host",
@@ -258,22 +326,40 @@ async def run_compare_engine(
                 "-ngl",
                 "99",
                 "-c",
-                "16384",
+                str(LLAMA_CTX),
                 "-np",
-                "32",
+                str(LLAMA_SLOTS),
                 "--jinja",
                 "--metrics",
+                start_new_session=True,
             )
-            stack.callback(proc.terminate)
+            stack.push_async_callback(stop_process_group, proc)
             await wait_ready("http://127.0.0.1:8805/health", 300)
             url = "http://127.0.0.1:8805/v1/chat/completions"
         else:
             raise ValueError(f"unknown engine: {engine}")
 
-        report, samples = await compare_client(engine, url, model_name, items)
+        report, samples = await compare_client(
+            engine, url, model_name, items, levels=levels
+        )
+    finally:
+        t_down = monotonic()
+        await stack.aclose()
+        shutdown_s = monotonic() - t_down
+
+    gpu_mem_after = None if dry else await wait_gpu_free(engine)
     raw = output.with_name(output.stem + "-samples.json")
     m5_run.write(raw, samples)
-    m5_run.write(output, report | {"raw_samples_path": f"results/m9/{raw.name}"})
+    m5_run.write(
+        output,
+        report
+        | extra_meta
+        | {
+            "shutdown_seconds": shutdown_s,
+            "gpu_mem_used_mib_after": gpu_mem_after,
+            "raw_samples_path": f"results/m9/{raw.name}",
+        },
+    )
 
 
 async def _prom_counters(
@@ -591,6 +677,7 @@ def main() -> None:
     parser.add_argument("--llama-python")
     parser.add_argument("--llama-server")
     parser.add_argument("--gguf")
+    parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     if args.stage == "versions":
@@ -645,6 +732,7 @@ def main() -> None:
                 vllm_python=args.vllm_python,
                 llama_server=args.llama_server,
                 gguf=args.gguf,
+                dry=args.dry_run,
             )
         )
     elif args.stage == "summarize-compare":
