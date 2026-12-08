@@ -1,0 +1,260 @@
+{
+  "schema_version": 1,
+  "git_sha": "7dd46c61ce6cc983f254d890655852ba56708913",
+  "git_dirty": false,
+  "mode": "gpu",
+  "gpu": "NVIDIA A10",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "pins": {
+    "uv": "0.13.12",
+    "torch": "2.15.0",
+    "triton": "3.9.0",
+    "ninja": "1.13.2",
+    "flashinfer": "0.7.6.post1",
+    "vllm": "0.34.0",
+    "llamacpp_tag": "b13065",
+    "llamacpp_sha": "5bc3f57a4c96b5dc1e3537404643a969db190c2e",
+    "py_spy": "0.4.4",
+    "flamegraph": "0.6.15"
+  },
+  "gpu_memory": "23028 MiB",
+  "vllm_version": "0.34.0",
+  "flashinfer_version": "0.7.6.post1",
+  "ninja_version": "1.13.2",
+  "command": "bash scripts/gpu_m9.sh",
+  "stage_command": "/home/ubuntu/spindle/results/tmp/m9-gpu/venv/bin/python bench/m9.py compare-engine /home/ubuntu/spindle/results/m9/compare-hf-generate.json --engine hf-generate --checkpoint CHECKPOINT_7B",
+  "model": {
+    "name": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "dtype": "bfloat16"
+  },
+  "engine": "hf-generate",
+  "trace": "bench/prompts/throughput_v1.jsonl",
+  "concurrency": [
+    1,
+    8
+  ],
+  "concurrencies": [
+    1,
+    8
+  ],
+  "warmup_rounds": 1,
+  "runs": 3,
+  "runs_per_cell": {
+    "warmup": 1,
+    "measured": 3
+  },
+  "ignore_eos": true,
+  "prompt_tokens_by_id": {
+    "t01-short-fact": 36,
+    "t02-short-math": 39,
+    "t03-define": 40,
+    "t04-translate": 41,
+    "t05-list-colors": 36,
+    "t06-story-start": 46,
+    "t07-explain-tcp": 41,
+    "t08-code-fib": 43,
+    "t09-code-review": 66,
+    "t10-email": 36,
+    "t11-summary-long": 238,
+    "t12-qa-long": 365,
+    "t13-recipe": 44,
+    "t14-compare": 45,
+    "t15-haiku": 37,
+    "t16-sql": 60,
+    "t17-regex": 43,
+    "t18-history": 42,
+    "t19-multi-turn": 82,
+    "t20-multi-turn-code": 76,
+    "t21-pirate": 25,
+    "t22-json": 37,
+    "t23-french": 43,
+    "t24-german": 44,
+    "t25-chinese": 36,
+    "t26-riddle": 47,
+    "t27-advice": 40,
+    "t28-physics": 44,
+    "t29-long-instructions": 94,
+    "t30-poem": 40,
+    "t31-yes-no": 38,
+    "t32-debug": 72
+  },
+  "metrics": {
+    "throughput_c1": {
+      "value": 28.626884952760552,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 28.44917458715531,
+        "median": 28.626884952760552,
+        "max": 28.843862282332214
+      },
+      "samples": [
+        28.843862282332214,
+        28.626884952760552,
+        28.44917458715531
+      ]
+    },
+    "ttft_p50_c1": {
+      "value": 46.802447999880314,
+      "unit": "ms",
+      "spread": {
+        "min": 46.3787549999779,
+        "median": 46.802447999880314,
+        "max": 47.12279699992905
+      },
+      "samples": [
+        46.3787549999779,
+        46.802447999880314,
+        47.12279699992905
+      ]
+    },
+    "ttft_p99_c1": {
+      "value": 102.87802521001827,
+      "unit": "ms",
+      "spread": {
+        "min": 99.9966204401449,
+        "median": 102.87802521001827,
+        "max": 106.50176654989768
+      },
+      "samples": [
+        99.9966204401449,
+        102.87802521001827,
+        106.50176654989768
+      ]
+    },
+    "inter_token_latency_p50_c1": {
+      "value": 34.6946965000825,
+      "unit": "ms",
+      "spread": {
+        "min": 34.42805099996349,
+        "median": 34.6946965000825,
+        "max": 34.90549549997013
+      },
+      "samples": [
+        34.42805099996349,
+        34.6946965000825,
+        34.90549549997013
+      ]
+    },
+    "inter_token_latency_p99_c1": {
+      "value": 35.84130470015907,
+      "unit": "ms",
+      "spread": {
+        "min": 35.56386509999356,
+        "median": 35.84130470015907,
+        "max": 35.94276754993189
+      },
+      "samples": [
+        35.56386509999356,
+        35.84130470015907,
+        35.94276754993189
+      ]
+    },
+    "output_tokens_c1": {
+      "value": 2048,
+      "unit": "tokens",
+      "spread": {
+        "min": 2048,
+        "median": 2048,
+        "max": 2048
+      },
+      "samples": [
+        2048,
+        2048,
+        2048
+      ]
+    },
+    "throughput_c8": {
+      "value": 28.33920446203114,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 28.32737160141137,
+        "median": 28.33920446203114,
+        "max": 28.3506356490717
+      },
+      "samples": [
+        28.3506356490717,
+        28.33920446203114,
+        28.32737160141137
+      ]
+    },
+    "ttft_p50_c8": {
+      "value": 15825.815571500016,
+      "unit": "ms",
+      "spread": {
+        "min": 15824.16292149992,
+        "median": 15825.815571500016,
+        "max": 15831.819492500017
+      },
+      "samples": [
+        15825.815571500016,
+        15824.16292149992,
+        15831.819492500017
+      ]
+    },
+    "ttft_p99_c8": {
+      "value": 15962.211948869817,
+      "unit": "ms",
+      "spread": {
+        "min": 15948.49126378993,
+        "median": 15962.211948869817,
+        "max": 15962.753458370016
+      },
+      "samples": [
+        15948.49126378993,
+        15962.753458370016,
+        15962.211948869817
+      ]
+    },
+    "inter_token_latency_p50_c8": {
+      "value": 35.04400750011882,
+      "unit": "ms",
+      "spread": {
+        "min": 35.033823499929895,
+        "median": 35.04400750011882,
+        "max": 35.054605499908575
+      },
+      "samples": [
+        35.033823499929895,
+        35.04400750011882,
+        35.054605499908575
+      ]
+    },
+    "inter_token_latency_p99_c8": {
+      "value": 35.70176540001739,
+      "unit": "ms",
+      "spread": {
+        "min": 35.60019684989584,
+        "median": 35.70176540001739,
+        "max": 35.767667299955974
+      },
+      "samples": [
+        35.60019684989584,
+        35.70176540001739,
+        35.767667299955974
+      ]
+    },
+    "output_tokens_c8": {
+      "value": 2048,
+      "unit": "tokens",
+      "spread": {
+        "min": 2048,
+        "median": 2048,
+        "max": 2048
+      },
+      "samples": [
+        2048,
+        2048,
+        2048
+      ]
+    }
+  },
+  "shutdown_seconds": 0.2479428739998184,
+  "gpu_mem_used_mib_after": 0,
+  "raw_samples_path": "results/m9/compare-hf-generate-samples.json",
+  "status": "ok"
+}
