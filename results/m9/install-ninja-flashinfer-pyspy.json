@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "git_sha": "7dd46c61ce6cc983f254d890655852ba56708913",
+  "git_dirty": false,
+  "mode": "gpu",
+  "gpu": "NVIDIA A10",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "pins": {
+    "uv": "0.13.12",
+    "torch": "2.15.0",
+    "triton": "3.9.0",
+    "ninja": "1.13.2",
+    "flashinfer": "0.7.6.post1",
+    "vllm": "0.34.0",
+    "llamacpp_tag": "b13065",
+    "llamacpp_sha": "5bc3f57a4c96b5dc1e3537404643a969db190c2e",
+    "py_spy": "0.4.4",
+    "flamegraph": "0.6.15"
+  },
+  "gpu_memory": "23028 MiB",
+  "command": "bash scripts/gpu_m9.sh",
+  "stage_command": "/home/ubuntu/spindle/results/tmp/m9-gpu/bin/uv pip install --python /home/ubuntu/spindle/results/tmp/m9-gpu/venv/bin/python -c python/spindle_runner/requirements-gpu.txt ninja==1.13.2 flashinfer-python==0.7.6.post1 py-spy==0.4.4",
+  "model": {
+    "name": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "dtype": "bfloat16"
+  },
+  "status": "ok",
+  "vllm_version": "0.34.0",
+  "flashinfer_version": "0.7.6.post1",
+  "ninja_version": "1.13.2"
+}

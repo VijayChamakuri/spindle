@@ -1,0 +1,30 @@
+{
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32"
+  },
+  "checkpoint": "/home/ubuntu/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775",
+  "gpu": "NVIDIA A10",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "pins": {
+    "uv": "0.13.12",
+    "torch": "2.15.0",
+    "triton": "3.9.0",
+    "ninja": "1.13.2",
+    "flashinfer": "0.7.6.post1",
+    "vllm": "0.34.0",
+    "llamacpp_tag": "b13065",
+    "llamacpp_sha": "5bc3f57a4c96b5dc1e3537404643a969db190c2e",
+    "py_spy": "0.4.4",
+    "flamegraph": "0.6.15"
+  },
+  "gpu_memory": "23028 MiB",
+  "vllm_version": "0.34.0",
+  "flashinfer_version": "0.7.6.post1",
+  "ninja_version": "1.13.2"
+}

@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "git_sha": "7dd46c61ce6cc983f254d890655852ba56708913",
+  "git_dirty": false,
+  "mode": "gpu",
+  "gpu": "NVIDIA A10",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "pins": {
+    "uv": "0.13.12",
+    "torch": "2.15.0",
+    "triton": "3.9.0",
+    "ninja": "1.13.2",
+    "flashinfer": "0.7.6.post1",
+    "vllm": "0.34.0",
+    "llamacpp_tag": "b13065",
+    "llamacpp_sha": "5bc3f57a4c96b5dc1e3537404643a969db190c2e",
+    "py_spy": "0.4.4",
+    "flamegraph": "0.6.15"
+  },
+  "gpu_memory": "23028 MiB",
+  "vllm_version": "0.34.0",
+  "flashinfer_version": "0.7.6.post1",
+  "ninja_version": "1.13.2",
+  "command": "bash scripts/gpu_m9.sh",
+  "stage_command": "/home/ubuntu/spindle/results/tmp/m9-gpu/venv/bin/python bench/m9.py extras-speculative /home/ubuntu/spindle/results/m9/extras-speculative.json",
+  "model": {
+    "name": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "dtype": "bfloat16"
+  },
+  "speculative_k": 4,
+  "metrics": {
+    "off_throughput_c1": {
+      "value": 29.58126502290218,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 29.386641526539673,
+        "median": 29.58126502290218,
+        "max": 29.682848213637694
+      },
+      "samples": [
+        29.386641526539673,
+        29.58126502290218,
+        29.682848213637694
+      ]
+    },
+    "off_throughput_c8": {
+      "value": 166.7993702936323,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 166.2367280108373,
+        "median": 166.7993702936323,
+        "max": 167.18273149604076
+      },
+      "samples": [
+        166.2367280108373,
+        167.18273149604076,
+        166.7993702936323
+      ]
+    },
+    "ngram_throughput_c1": {
+      "value": 31.531028722200904,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 31.45149683908235,
+        "median": 31.531028722200904,
+        "max": 31.560642104539916
+      },
+      "samples": [
+        31.45149683908235,
+        31.531028722200904,
+        31.560642104539916
+      ]
+    },
+    "ngram_acceptance_c1": {
+      "value": 0.31543624161073824,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.31333333333333335,
+        "median": 0.31543624161073824,
+        "max": 0.31543624161073824
+      },
+      "samples": [
+        0.31333333333333335,
+        0.31543624161073824,
+        0.31543624161073824
+      ]
+    },
+    "ngram_throughput_c8": {
+      "value": 162.68433101024002,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 162.6765005018318,
+        "median": 162.68433101024002,
+        "max": 162.8391401031493
+      },
+      "samples": [
+        162.6765005018318,
+        162.68433101024002,
+        162.8391401031493
+      ]
+    },
+    "ngram_acceptance_c8": {
+      "value": 0.31746031746031744,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.31746031746031744,
+        "median": 0.31746031746031744,
+        "max": 0.31746031746031744
+      },
+      "samples": [
+        0.31746031746031744,
+        0.31746031746031744,
+        0.31746031746031744
+      ]
+    },
+    "ngram_speedup_c1": {
+      "value": 1.0659121135552923,
+      "unit": "ratio",
+      "spread": {
+        "min": 1.063223523900422,
+        "median": 1.0659121135552923,
+        "max": 1.0669131992869567
+      },
+      "samples": [
+        1.063223523900422,
+        1.0659121135552923,
+        1.0669131992869567
+      ]
+    },
+    "ngram_speedup_c8": {
+      "value": 0.9753294075622215,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9752824618909374,
+        "median": 0.9753294075622215,
+        "max": 0.9762575231338617
+      },
+      "samples": [
+        0.9752824618909374,
+        0.9753294075622215,
+        0.9762575231338617
+      ]
+    }
+  },
+  "status": "ok"
+}
