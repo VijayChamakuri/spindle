@@ -1,22 +1,33 @@
 import importlib
 from functools import partial
 from itertools import product
+from statistics import median
 
 import torch
 from spindle_runner.kernels.paged_attention import paged_attention
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
 
-def elapsed_ms(function):
+def timing(function):
     for _ in range(5):
         function()
-    start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
-    start.record()
-    for _ in range(30):
-        function()
-    end.record()
-    end.synchronize()
-    return start.elapsed_time(end) / 30
+    samples = []
+    for _ in range(5):
+        start, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+        start.record()
+        for _ in range(30):
+            function()
+        end.record()
+        end.synchronize()
+        samples.append(start.elapsed_time(end) / 30)
+    return {
+        "status": "ok",
+        "median_ms": median(samples),
+        "min_ms": min(samples),
+        "max_ms": max(samples),
+        "samples_ms": samples,
+        "iterations_per_run": 30,
+    }
 
 
 def flashinfer_function(batch, context, query, keys, values, tables):
@@ -80,7 +91,7 @@ def kernel_case(batch, context, flashinfer_error):
     with sdpa_kernel(SDPBackend.FLASH_ATTENTION):
         for name, function in candidates.items():
             try:
-                row[name] = {"status": "ok", "mean_ms": elapsed_ms(function)}
+                row[name] = timing(function)
             except (
                 RuntimeError,
                 ImportError,
@@ -91,7 +102,7 @@ def kernel_case(batch, context, flashinfer_error):
                 row[name] = {"status": "failed", "error": str(error)}
     if row["spindle"]["status"] == "ok":
         row["speedup"] = {
-            name: row[name]["mean_ms"] / row["spindle"]["mean_ms"]
+            name: row[name]["median_ms"] / row["spindle"]["median_ms"]
             for name in ("sdpa_flash", "flashinfer")
             if row[name]["status"] == "ok"
         }
