@@ -1,0 +1,24 @@
+{
+  "git_sha": "7dd46c61ce6cc983f254d890655852ba56708913",
+  "gpu": "NVIDIA A10",
+  "gpu_memory": "23028 MiB",
+  "stages_rerun": [
+    "build-llamacpp",
+    "convert-gguf",
+    "compare-vllm",
+    "compare-llamacpp",
+    "summarize-compare"
+  ],
+  "reasons": {
+    "checkpoint_path_bug": "download-7b wrote results/m9/checkpoint-7b.json while m9_run.py read results/m9/download-7b.json, causing ckpt7 to fall back to CHECKPOINT_7B and failing convert-gguf and compare-vllm.",
+    "llamacpp_cuda_arch_bug": "build-llamacpp omitted -DCMAKE_CUDA_ARCHITECTURES, compiled all CUDA architectures, and timed out at 720 s. llama-server was rebuilt manually for sm_80 (runs on A10 compute capability 8.6), then convert-gguf, compare-vllm, compare-llamacpp, and summarize-compare were rerun on the same A10 box with the real checkpoint path."
+  },
+  "llamacpp_cuda_arch": "sm_80",
+  "hourly_usd": "HOURLY_RATE_USD",
+  "rental_minutes": "RENTAL_MINUTES",
+  "notes": [
+    "convert-gguf ran during extras-kv-prefix-chunk, so chunked-prefill numbers shared CPU with it.",
+    "A manual compare-vllm was started and stopped during the extras stages; nvidia-smi afterwards showed only the Spindle worker.",
+    "Exact shell lines of the manual reruns were not saved; they ran the same bench/m9.py stages as the harness."
+  ]
+}
