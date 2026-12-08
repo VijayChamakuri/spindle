@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "benchmark": "m8_shutdown",
+  "engine": "spindle-rust",
+  "command": "uv run --project python/spindle_runner python bench/m8.py",
+  "git_sha": "47bf1cfea7f25b8c96c6532c89c849b1bbd90ed7",
+  "git_dirty": false,
+  "started_at": "2026-12-08T06:04:05Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    },
+    "httpx": "0.29.0",
+    "uvicorn": "0.56.0"
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "dtype": "float32",
+  "swap_before": {
+    "page_size_bytes": 16384,
+    "pages_free": 45490,
+    "pageouts": 9063018,
+    "swapusage": "total = 4096.00M  used = 3073.81M  free = 1022.19M  (encrypted)"
+  },
+  "swap_after": {
+    "page_size_bytes": 16384,
+    "pages_free": 140631,
+    "pageouts": 9063087,
+    "swapusage": "total = 4096.00M  used = 3267.19M  free = 828.81M  (encrypted)"
+  },
+  "settings": {
+    "drain_timeout_s": 30,
+    "in_flight_max_tokens": 16
+  },
+  "checks": {
+    "shutdown_pass": true,
+    "in_flight_completed": true,
+    "rejected_with_503": true,
+    "exit_code_zero": true
+  },
+  "metrics": {
+    "drain_ms": {
+      "value": 2075.761250103824,
+      "unit": "ms",
+      "spread": {
+        "min": 2075.761250103824,
+        "median": 2075.761250103824,
+        "max": 2075.761250103824
+      }
+    },
+    "in_flight_tokens": {
+      "value": 16,
+      "unit": "tokens",
+      "spread": {
+        "min": 16,
+        "median": 16,
+        "max": 16
+      }
+    },
+    "new_request_status": {
+      "value": 503,
+      "unit": "status",
+      "spread": {
+        "min": 503,
+        "median": 503,
+        "max": 503
+      }
+    },
+    "exit_code": {
+      "value": 0,
+      "unit": "code",
+      "spread": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      }
+    }
+  },
+  "raw_samples_path": "results/m8/shutdown-samples.json",
+  "frames": [
+    "{\"choices\":[{\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\"1\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\",\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\" \"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\"2\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\",\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\" \"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\"3\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\",\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\" \"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\"4\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\",\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\" \"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\"5\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\",\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\" \"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{\"content\":\"6\"},\"finish_reason\":null,\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[{\"delta\":{},\"finish_reason\":\"length\",\"index\":0}],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":null}",
+    "{\"choices\":[],\"created\":1796709851,\"id\":\"chatcmpl-5f8f222c8ad347ca99bd5189952e2e77\",\"model\":\"Qwen/Qwen2.5-0.5B-Instruct\",\"object\":\"chat.completion.chunk\",\"usage\":{\"completion_tokens\":16,\"prompt_tokens\":39,\"total_tokens\":55}}",
+    "[DONE]"
+  ]
+}

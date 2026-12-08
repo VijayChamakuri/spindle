@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "benchmark": "m8_fuzz",
+  "engine": "spindle-rust",
+  "command": "uv run --project python/spindle_runner python bench/m8.py",
+  "git_sha": "47bf1cfea7f25b8c96c6532c89c849b1bbd90ed7",
+  "git_dirty": false,
+  "started_at": "2026-12-08T06:03:40Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    },
+    "httpx": "0.29.0",
+    "uvicorn": "0.56.0"
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "dtype": "float32",
+  "swap_before": {
+    "page_size_bytes": 16384,
+    "pages_free": 145255,
+    "pageouts": 9063018,
+    "swapusage": "total = 4096.00M  used = 3081.81M  free = 1014.19M  (encrypted)"
+  },
+  "swap_after": {
+    "page_size_bytes": 16384,
+    "pages_free": 48292,
+    "pageouts": 9063018,
+    "swapusage": "total = 4096.00M  used = 3073.81M  free = 1022.19M  (encrypted)"
+  },
+  "settings": {
+    "iterations": 20000,
+    "seed": 20261208,
+    "corpus_files": 22
+  },
+  "checks": {
+    "fuzz_pass": true,
+    "worker_alive": true,
+    "gateway_alive": true
+  },
+  "metrics": {
+    "iterations": {
+      "value": 20000,
+      "unit": "iterations",
+      "spread": {
+        "min": 20000,
+        "median": 20000,
+        "max": 20000
+      }
+    },
+    "elapsed_s": {
+      "value": 12.259552,
+      "unit": "s",
+      "spread": {
+        "min": 12.259552,
+        "median": 12.259552,
+        "max": 12.259552
+      }
+    },
+    "crashes_found": {
+      "value": 0,
+      "unit": "crashes",
+      "spread": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      }
+    },
+    "crashes_fixed": {
+      "value": 0,
+      "unit": "crashes",
+      "spread": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      }
+    },
+    "open_crashes": {
+      "value": 0,
+      "unit": "crashes",
+      "spread": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      }
+    },
+    "corpus_files": {
+      "value": 22,
+      "unit": "files",
+      "spread": {
+        "min": 22,
+        "median": 22,
+        "max": 22
+      }
+    }
+  },
+  "raw_samples_path": "results/m8/fuzz-samples.json"
+}
