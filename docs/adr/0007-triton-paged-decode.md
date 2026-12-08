@@ -1,6 +1,6 @@
 # ADR 0007 — Triton paged decode and CUDA graphs
 
-- Status: GPU results pending
+- Status: Accepted. GPU throughput stop rule missed.
 - Date: 2026-12-07
 
 Triton reads decode KV directly through the existing block tables. The kernel
@@ -12,13 +12,15 @@ CUDA graphs capture Triton decode lazily at batch sizes 1, 2, 4, 8, 16 and 32.
 Zero-length padding cannot write KV, and only live logits are sampled. Batches
 above 32 and `SPINDLE_CUDA_GRAPHS=0` use eager decode.
 
-| Check | Maximum absolute difference |
-| --- | --- |
-| FP32 attention output | 1e-4 |
-| FP16 attention output | 2e-2 |
-| BF16 attention output | 2e-2 |
-| Qwen 0.5B FP32 decode logprob | 1e-4 |
-| Qwen 0.5B BF16 decode logprob | Report the measured maximum |
+| Check | Maximum absolute difference allowed | A6000 measured maximum |
+| --- | --- | --- |
+| FP32 attention output | 1e-4 | 1.54972e-06 |
+| FP16 attention output | 2e-2 | 0.001953125 |
+| BF16 attention output | 2e-2 | 0.0078125 |
+| Qwen 0.5B FP32 decode logprob | 1e-4 | 1.52587890625e-05 |
+| Qwen 0.5B BF16 decode logprob | Report the measured maximum | 0.1405048370361328 |
+
+All 108 CUDA attention grid cases passed. [Correctness JSON](../../results/m5/kernel-correctness-gpu.json)
 
 The Mac uses CPU Torch. Linux CI adds the pinned Triton interpreter while
 keeping CPU Torch. The GPU script installs CUDA Torch and Triton from
@@ -39,3 +41,12 @@ The optional FlashInfer result records the install or runtime error when unavail
 - spindle-rust at least 0.95x spindle-python throughput at every concurrency on GPU.
 - Kernel speed vs SDPA and vs FlashInfer published win or lose.
 - A miss is a miss: no tuning round without my OK plus an ADR.
+
+## A6000 outcome
+
+- **Pass.** CUDA attention and FP32 decode logprobs met their tolerances. [Correctness JSON](../../results/m5/kernel-correctness-gpu.json)
+- **Pass.** The 0.5B FP32 golden matched all 20 prompts and 861 tokens. The 7B BF16 run matched 14 of 20 prompts and 608 of 862 token positions. [0.5B golden](../../results/m5/golden-gpu-0.5b-fp32.json) · [7B golden](../../results/m5/golden-gpu-7b-bf16.json)
+- **Miss.** Rust reached 0.92617x, 0.93157x, 0.92982x, 0.94109x, and 0.95798x standalone Python throughput at concurrency 1, 4, 8, 16, and 32 respectively. Only concurrency 32 met the 0.95x threshold. [Stop-rule JSON](../../results/m5/stop-rule.json)
+- **Published.** Triton won one case against SDPA and lost eleven. FlashInfer installed successfully, then could not run because `ninja` was unavailable. [Kernel benchmark JSON](../../results/m5/kernel-bench-gpu.json)
+
+The published results are from the original `bash scripts/gpu_m5.sh` run. [Benchmark tables](../../BENCHMARKS.md#m5-gpu-nvidia-rtx-a6000)

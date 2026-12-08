@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "git_sha": "1d9b7bfb297d8c033f18f3b006421228196c2316",
+  "git_dirty": false,
+  "mode": "gpu",
+  "gpu": "NVIDIA RTX A6000",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "gpu_memory": "46068 MiB",
+  "command": "bash scripts/gpu_m5.sh",
+  "stage_command": "/home/ubuntu/spindle/results/tmp/m5-gpu/bin/uv pip install --python /home/ubuntu/spindle/results/tmp/m5-gpu/venv/bin/python -c python/spindle_runner/requirements-gpu.txt flashinfer-python==0.7.6.post1",
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32"
+  },
+  "status": "ok"
+}

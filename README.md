@@ -4,12 +4,11 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M4 (Rust scheduling and a separate model worker).** The Rust gateway serves
-greedy chat completions as JSON or server-sent events and owns admission,
-cancellation, scheduling, and KV block tables. The Python worker keeps
-tokenization, incremental decoding, stop matching, and the PyTorch Qwen2 forward
-pass. The standalone Python runner still serves its direct API. See
-[AGENTS.md](AGENTS.md) and [ADR 0006](docs/adr/0006-m4-rust-scheduler-worker.md).
+**M5 (Triton paged decode and CUDA graphs).** The Python worker and standalone
+runner use Triton for decode on CUDA and retain the PyTorch path on CPU. The
+first NVIDIA RTX A6000 run passed the CUDA kernel grid and the FP32 golden.
+The Rust gateway missed the throughput stop rule against standalone Python.
+[A6000 benchmarks](BENCHMARKS.md#m5-gpu-nvidia-rtx-a6000) · [ADR 0007](docs/adr/0007-triton-paged-decode.md)
 
 ## Architecture
 
@@ -144,10 +143,9 @@ All ports bind to 127.0.0.1 and can be overridden from `.env` (see [.env.example
 
 ## Results
 
-The generated benchmark report includes token parity, the in-process baseline,
-the three-engine Mac HTTP comparison, scheduler overhead, worker round-trip
-latency, and KV waste. Each table links to the result JSON and reproduction
-command. [BENCHMARKS.md](BENCHMARKS.md)
+The report links raw results and reproduction commands for the Mac baselines
+and the A6000 kernel comparisons, goldens, and HTTP sweeps.
+[BENCHMARKS.md](BENCHMARKS.md)
 
 ## How it is built
 

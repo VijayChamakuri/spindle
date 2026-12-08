@@ -56,7 +56,7 @@ Local ports (this Mac runs other projects; never bind default ports): gateway 88
 ## 4. Current state
 (Updated by every PR.)
 
-M0 through M3 are merged. M4 adds the Rust FIFO scheduler and paged KV block
+M0 through M4 are merged. M4 added the Rust FIFO scheduler and paged KV block
 allocator, a separate Python worker, and a provisioned Grafana dashboard.
 The gateway serves chat JSON, chat SSE, model discovery, health and metrics on
 127.0.0.1:8801. It sends Rust-owned block tables to the worker on
@@ -80,10 +80,15 @@ with the local worker and gateway up.
 M4 missed the stop rule. Rust had lower median scheduler overhead at every batch size. Rust-to-Python HTTP throughput was 0.98422x at 1, 0.95005x at 4, 0.81526x at 8, 0.91069x at 16 concurrent clients. The throughput ratio fell below 0.95x at concurrency levels 8 and 16. The fixed sweep ran with `uv run --project python/spindle_runner python bench/latency_m4.py`.
 [Rust HTTP JSON](results/m4/latency-mac-cpu-spindle-rust.json) · [Python HTTP JSON](results/m4/latency-mac-cpu-spindle-python.json) · [Hugging Face HTTP JSON](results/m4/latency-mac-cpu-hf-generate.json)
 
-The generated [BENCHMARKS.md](BENCHMARKS.md) links all benchmark commands
-and raw data. Still planned are Triton paged attention (M5), prefix caching,
-chunked prefill, preemption and swap (M6), sampling and constrained decoding
-(M7), and tool calling (M8).
+M5 adds Triton paged decode and CUDA graphs. The NVIDIA RTX A6000 passed
+the CUDA kernel grid and the 0.5B FP32 golden. The Rust gateway missed the
+throughput stop rule against standalone Python. The kernel table publishes
+SDPA wins and losses, and records that FlashInfer could not run without
+`ninja`. The GPU results came from `bash scripts/gpu_m5.sh`.
+[A6000 benchmarks](BENCHMARKS.md#m5-gpu-nvidia-rtx-a6000) · [Stop-rule JSON](results/m5/stop-rule.json)
+
+Still planned are prefix caching, chunked prefill, preemption and swap (M6),
+sampling and constrained decoding (M7), and tool calling (M8).
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.
