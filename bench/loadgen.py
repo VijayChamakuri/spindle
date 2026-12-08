@@ -20,7 +20,11 @@ MAX_TOKENS = 64
 
 
 def read_trace(path: Path) -> list[dict]:
-    items = [json.loads(line) for line in path.read_text("utf-8").splitlines() if line.strip()]
+    items = [
+        json.loads(line)
+        for line in path.read_text("utf-8").splitlines()
+        if line.strip()
+    ]
     ids = {item["id"] for item in items}
     if not items or len(ids) != len(items):
         raise ValueError("trace requires at least one request and unique ids")
@@ -56,7 +60,9 @@ async def sse_data(response: httpx.Response) -> AsyncIterator[str]:
         raise ValueError("response ended mid-event")
 
 
-async def request_sample(client: httpx.AsyncClient, url: str, model: str, item: dict) -> dict:
+async def request_sample(
+    client: httpx.AsyncClient, url: str, model: str, item: dict
+) -> dict:
     payload = {
         "model": model,
         "messages": item["messages"],
@@ -65,9 +71,12 @@ async def request_sample(client: httpx.AsyncClient, url: str, model: str, item: 
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    if "response_format" in item:
+        payload["response_format"] = item["response_format"]
     sent = perf_counter()
     first_content = last_token = done = None
     gaps = []
+    chunks = [] if "response_format" in item else None
     tokens = None
     finish_reason = None
     async with client.stream("POST", url, json=payload) as response:
@@ -90,6 +99,8 @@ async def request_sample(client: httpx.AsyncClient, url: str, model: str, item: 
                 choice = choices[0]
                 content = choice.get("delta", {}).get("content")
                 if isinstance(content, str):
+                    if chunks is not None:
+                        chunks.append(content)
                     if content and first_content is None:
                         first_content = now
                     if last_token is not None:
@@ -99,7 +110,7 @@ async def request_sample(client: httpx.AsyncClient, url: str, model: str, item: 
                     finish_reason = choice["finish_reason"]
     if done is None or finish_reason is None or type(tokens) is not int or tokens < 0:
         raise ValueError(f"{item['id']}: stream missing finish reason, usage or [DONE]")
-    return {
+    result = {
         "id": item["id"],
         "output_tokens": tokens,
         "finish_reason": finish_reason,
@@ -107,6 +118,9 @@ async def request_sample(client: httpx.AsyncClient, url: str, model: str, item: 
         "inter_token_gaps_ms": gaps,
         "end_to_end_ms": (done - sent) * 1000,
     }
+    if chunks is not None:
+        result["content"] = "".join(chunks)
+    return result
 
 
 async def closed_loop(
@@ -141,7 +155,9 @@ async def measure(
     output_tokens = sum(row["output_tokens"] for row in requests)
     metrics = {"throughput": output_tokens / wall}
     groups = {
-        "ttft": sorted(row["ttft_ms"] for row in requests if row["ttft_ms"] is not None),
+        "ttft": sorted(
+            row["ttft_ms"] for row in requests if row["ttft_ms"] is not None
+        ),
         "inter_token_latency": sorted(
             gap for row in requests for gap in row["inter_token_gaps_ms"]
         ),
@@ -167,9 +183,13 @@ async def run(args: argparse.Namespace) -> None:
     )
     async with httpx.AsyncClient(limits=limits, timeout=300, trust_env=False) as client:
         if args.warmup:
-            await closed_loop(client, args.url, args.model, items[: args.warmup], args.concurrency)
+            await closed_loop(
+                client, args.url, args.model, items[: args.warmup], args.concurrency
+            )
         result = await measure(client, args.url, args.model, items, args.concurrency)
-    result.update(concurrency=args.concurrency, warmup_requests=min(args.warmup, len(items)))
+    result.update(
+        concurrency=args.concurrency, warmup_requests=min(args.warmup, len(items))
+    )
     print(json.dumps(result, indent=2))
 
 
