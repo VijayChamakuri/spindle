@@ -309,8 +309,8 @@ def test_gen_benchmarks_m9_fixture(tmp_path: Path) -> None:
             "git_sha": "1234567890abcdef1234567890abcdef12345678",
             "gpu": "NVIDIA A10",
             "gpu_memory": "23028 MiB",
-            "hourly_usd": "HOURLY_RATE_USD",
-            "rental_minutes": "RENTAL_MINUTES",
+            "hourly_usd": None,
+            "rental_minutes": None,
         },
     )
     write(
@@ -433,7 +433,8 @@ def test_gen_benchmarks_m9_fixture(tmp_path: Path) -> None:
 
     md = gen_benchmarks.gpu_m9(tmp_path)
     assert "## M9 GPU (NVIDIA A10 24 GB)" in md
-    assert "Rental RENTAL_MINUTES min at $HOURLY_RATE_USD/hr" in md
+    assert "Rental cost not recorded (not yet invoiced)." in md
+    assert "initial harness pass 44.7 min" in md
     assert "$0.81" not in md
     assert "0.700x **Loss**" in md
     assert "Spindle Rust" in md and "vLLM" in md and "llama.cpp" in md

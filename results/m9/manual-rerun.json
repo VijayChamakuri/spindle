@@ -14,8 +14,9 @@
     "llamacpp_cuda_arch_bug": "build-llamacpp omitted -DCMAKE_CUDA_ARCHITECTURES, compiled all CUDA architectures, and timed out at 720 s. llama-server was rebuilt manually for sm_80 (runs on A10 compute capability 8.6), then convert-gguf, compare-vllm, compare-llamacpp, and summarize-compare were rerun on the same A10 box with the real checkpoint path."
   },
   "llamacpp_cuda_arch": "sm_80",
-  "hourly_usd": "HOURLY_RATE_USD",
-  "rental_minutes": "RENTAL_MINUTES",
+  "hourly_usd": null,
+  "rental_minutes": null,
+  "cost_note": "A10 rental not yet invoiced at publish time; rate and billed minutes not recorded.",
   "notes": [
     "convert-gguf ran during extras-kv-prefix-chunk, so chunked-prefill numbers shared CPU with it.",
     "A manual compare-vllm was started and stopped during the extras stages; nvidia-smi afterwards showed only the Spindle worker.",

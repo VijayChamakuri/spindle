@@ -379,7 +379,7 @@ Commands from the repository root and their output files.
 
 ## M9 GPU (NVIDIA A10 24 GB)
 
-Driver 580.105.08, CUDA 13.2, Torch 2.15.0+cu132, Triton 3.9.0, vLLM 0.34.0, llama.cpp b13065, FlashInfer 0.7.6.post1. Commit `7dd46c6` (clean: `True`). Rental RENTAL_MINUTES min at $HOURLY_RATE_USD/hr (initial harness pass 44.7 min). [Summary JSON](results/m9/summary.json) · [Manual rerun JSON](results/m9/manual-rerun.json)
+Driver 580.105.08, CUDA 13.2, Torch 2.15.0+cu132, Triton 3.9.0, vLLM 0.34.0, llama.cpp b13065, FlashInfer 0.7.6.post1. Commit `7dd46c6` (clean: `True`), initial harness pass 44.7 min. Rental cost not recorded (not yet invoiced). [Summary JSON](results/m9/summary.json) · [Manual rerun JSON](results/m9/manual-rerun.json)
 
 ### Greedy goldens
 

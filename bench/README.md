@@ -80,7 +80,7 @@ Single unattended GPU session (`180` min deadline, `30 GB` free-disk floor). Set
 3. Run the unattended harness inside `tmux` so an SSH drop does not abort the run:
    ```sh
    tmux new -s m9
-   SPINDLE_GPU_HOURLY_USD=HOURLY_RATE_USD bash scripts/gpu_m9.sh
+   SPINDLE_GPU_HOURLY_USD=USD_PER_HOUR bash scripts/gpu_m9.sh
    ```
 4. Wait for the final lines printing `SHA256`, `SCP`, elapsed minutes, and cost, then copy the tarball to your Mac:
    ```sh
