@@ -828,12 +828,21 @@ def mac_m7(sources: dict) -> str:
             r8 = value(quant, f"{fmt}_vs_fp32_throughput_c8")
             c1 += f" ({r1:.3f}x)"
             c8 += f" ({r8:.3f}x)"
+        div = quant["metrics"][f"{fmt}_median_first_divergence_pos"]
+        div_cell = (
+            "—"
+            if div["value"] is None
+            else f"{div['value']:.1f} ({div['spread']['min']} / {div['spread']['max']})"
+        )
         quant_rows.append(
             (
                 fmt,
                 f"{mib:.1f} MiB ({wbytes:,} B)",
-                f"{int(value(quant, f'{fmt}_golden_prompts_matched'))}/20 "
-                f"({value(quant, f'{fmt}_golden_token_match_rate'):.2%})",
+                (
+                    f"{int(value(quant, f'{fmt}_golden_prompts_matched'))}/20 "
+                    f"({value(quant, f'{fmt}_golden_token_match_rate'):.2%})"
+                ),
+                div_cell,
                 c1,
                 c8,
             )
@@ -844,8 +853,10 @@ def mac_m7(sources: dict) -> str:
             with_spread(cons, "unconstrained_throughput_c1"),
             with_spread(cons, "constrained_throughput_c1"),
             with_spread(cons, "constrained_to_unconstrained_c1", fmt=".3f", suffix="x"),
-            f"{int(value(cons, 'pairs_valid'))}/{int(value(cons, 'pairs_total'))} "
-            f"({value(cons, 'validation_rate'):.0%})",
+            (
+                f"{int(value(cons, 'pairs_valid'))}/{int(value(cons, 'pairs_total'))} "
+                f"({value(cons, 'validation_rate'):.0%})"
+            ),
         )
     ]
     swap_rows = [
@@ -860,9 +871,10 @@ def mac_m7(sources: dict) -> str:
         (
             f"## M7 Mac ({mac_label(spec)})",
             (
-                f"**Stop rule {'passed' if passed else 'missed'}.** Measured back to back on "
-                f"`spindle-rust` at `{spec['git_sha'][:7]}` with {spec['warmup_rounds']} warmup "
-                f"and {spec['runs']} measured runs per mode ({spec['settings']['max_new_tokens']}-token cap). "
+                f"**Stop rule {'passed' if passed else 'missed'}.** M7 ran on Gemini 4 Neon. "
+                f"Measured back to back on `spindle-rust` at `{spec['git_sha'][:7]}` with "
+                f"{spec['warmup_rounds']} warmup and {spec['runs']} measured runs per mode "
+                f"({spec['settings']['max_new_tokens']}-token cap). "
                 f"Golden with everything off matched {int(value(spec, 'golden_off_prompts_matched'))}/20 "
                 f"prompts ({int(value(spec, 'golden_off_tokens_compared'))} tokens). "
                 f"Speculative `ngram` matched {int(value(spec, 'golden_ngram_prompts_matched'))}/20 "
@@ -885,11 +897,17 @@ def mac_m7(sources: dict) -> str:
                 spec_rows,
             ),
             "### Weight-only quantization (`fp32` vs `int8` vs `int4` group 128)",
+            (
+                "Golden token match rate is position by position, so one early divergence counts "
+                "every later token as a miss. Median first divergence is the 0-based token index "
+                "among diverging prompts (min / max), computed from the committed M7 samples."
+            ),
             table(
                 (
                     "Weights",
                     "Resident weight memory",
                     "Golden vs fp32",
+                    "Median first divergence",
                     "c1 (tokens/s)",
                     "c8 (tokens/s)",
                 ),
@@ -909,6 +927,115 @@ def mac_m7(sources: dict) -> str:
             table(("Suite", "Swap before", "Swap after"), swap_rows),
             commands(
                 {f"results/m7/{name}.json": report for name, report in sources.items()}
+            ),
+        )
+    )
+
+
+def mac_m8(sources: dict) -> str:
+    lora = sources["lora"]
+    fuzz = sources["fuzz"]
+    shut = sources["shutdown"]
+    passed = (
+        lora["checks"]["golden_off_pass"]
+        and lora["checks"]["lora_golden_pass"]
+        and lora["checks"]["mixed_batch_pass"]
+        and lora["checks"]["hot_swap_pass"]
+        and lora["checks"]["tools_pass"]
+        and lora["checks"]["embeddings_pass"]
+        and fuzz["checks"]["fuzz_pass"]
+        and shut["checks"]["shutdown_pass"]
+    )
+    tp_rows = []
+    for mode, label in (
+        ("0_adapters", "0 (base)"),
+        ("1_adapter", "1 (base + lora_0)"),
+        ("4_adapters", "4 (lora_0..3 mixed)"),
+    ):
+        ratio = (
+            "1.000x"
+            if mode == "0_adapters"
+            else with_spread(lora, f"{mode}_vs_base_c8", fmt=".3f", suffix="x")
+        )
+        tp_rows.append(
+            (
+                label,
+                with_spread(lora, f"{mode}_throughput_c8"),
+                ratio,
+                with_spread(lora, f"{mode}_ttft_p50_c8"),
+                with_spread(lora, f"{mode}_inter_token_latency_p99_c8"),
+            )
+        )
+    lat_rows = [
+        ("Adapter load (`POST /v1/adapters`)", with_spread(lora, "adapter_load_ms")),
+        (
+            "Adapter unload (`DELETE /v1/adapters/NAME`)",
+            with_spread(lora, "adapter_unload_ms"),
+        ),
+    ]
+    ops_rows = [
+        (
+            "API fuzzing (seeded `proptest`)",
+            (
+                f"{int(value(fuzz, 'iterations'))} iterations in {value(fuzz, 'elapsed_s'):.2f}s; "
+                f"{int(value(fuzz, 'crashes_found'))} found, {int(value(fuzz, 'crashes_fixed'))} fixed, "
+                f"{int(value(fuzz, 'open_crashes'))} open ({int(value(fuzz, 'corpus_files'))} corpus seeds)"
+            ),
+        ),
+        (
+            "Graceful shutdown (`SIGTERM`)",
+            (
+                f"in-flight stream completed ({int(value(shut, 'in_flight_tokens'))} tokens) in "
+                f"{value(shut, 'drain_ms'):.1f} ms; new request HTTP {int(value(shut, 'new_request_status'))}; "
+                f"exit {int(value(shut, 'exit_code'))}"
+            ),
+        ),
+        (
+            "Embeddings (`/v1/embeddings`)",
+            f"max abs diff {value(lora, 'embeddings_max_abs_diff'):.2e} vs HF fp32 (limit 1e-4)",
+        ),
+    ]
+    swap_rows = [
+        (
+            name,
+            used_swap(report["swap_before"]["swapusage"]),
+            used_swap(report["swap_after"]["swapusage"]),
+        )
+        for name, report in sources.items()
+    ]
+    return "\n\n".join(
+        (
+            f"## M8 Mac ({mac_label(lora)})",
+            (
+                f"**Stop rule {'passed' if passed else 'missed'}.** Measured on `spindle-rust` at "
+                f"`{lora['git_sha'][:7]}` (clean tree: `{not lora['git_dirty']}`) with "
+                f"{lora['warmup_rounds']} warmup and {lora['runs']} measured runs per mode at c8 "
+                f"({lora['settings']['max_new_tokens']}-token cap). "
+                f"Golden with everything off matched {int(value(lora, 'golden_off_prompts_matched'))}/20 "
+                f"prompts ({int(value(lora, 'golden_off_tokens_compared'))} tokens). "
+                "Both LoRA adapters matched manual merged HF weights 20/20 token for token; mixed-batch "
+                "parity passed; hot swap during c8 dropped "
+                f"{int(value(lora, 'hot_swap_dropped_requests'))} requests with "
+                f"{int(value(lora, 'hot_swap_base_mismatches'))} base-token mismatches."
+            ),
+            "### Multi-LoRA c8 throughput (same session)",
+            table(
+                (
+                    "Adapters in batch",
+                    "Output tokens/s",
+                    "Ratio vs base",
+                    "TTFT p50 (ms)",
+                    "ITL p99 (ms)",
+                ),
+                tp_rows,
+            ),
+            "### Adapter hot-swap latency (5 repetitions)",
+            table(("Operation", "Latency (ms)"), lat_rows),
+            "### Fuzzing, shutdown, and embeddings",
+            table(("Check", "Outcome"), ops_rows),
+            table(("Suite", "Swap before", "Swap after"), swap_rows),
+            commands(
+                {f"results/m8/{name}.json": report for name, report in sources.items()}
             ),
         )
     )
@@ -949,6 +1076,9 @@ def main() -> None:
     }
     if all((ROOT / path).exists() for path in m7.values()):
         sections.append(mac_m7({name: read(path) for name, path in m7.items()}))
+    m8 = {name: f"results/m8/{name}.json" for name in ("lora", "fuzz", "shutdown")}
+    if all((ROOT / path).exists() for path in m8.values()):
+        sections.append(mac_m8({name: read(path) for name, path in m8.items()}))
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 

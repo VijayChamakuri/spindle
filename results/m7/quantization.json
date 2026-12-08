@@ -312,6 +312,58 @@
         0.5379728806201374,
         0.5431540610102604
       ]
+    },
+    "fp32_median_first_divergence_pos": {
+      "value": null,
+      "unit": "token_index",
+      "spread": null,
+      "samples": []
+    },
+    "int8_median_first_divergence_pos": {
+      "value": 29.0,
+      "unit": "token_index",
+      "spread": {
+        "min": 3,
+        "median": 29.0,
+        "max": 52
+      },
+      "samples": [
+        3,
+        7,
+        21,
+        26,
+        32,
+        33,
+        50,
+        52
+      ]
+    },
+    "int4_median_first_divergence_pos": {
+      "value": 2.5,
+      "unit": "token_index",
+      "spread": {
+        "min": 0,
+        "median": 2.5,
+        "max": 10
+      },
+      "samples": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        2,
+        2,
+        3,
+        3,
+        6,
+        7,
+        8,
+        9,
+        9,
+        10
+      ]
     }
   },
   "raw_samples_path": "results/m7/quantization-samples.json"
