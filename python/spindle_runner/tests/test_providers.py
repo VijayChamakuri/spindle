@@ -6,7 +6,7 @@ from spindle_runner.tokenizer import FakeTokenizer
 
 
 def test_version_is_set() -> None:
-    assert spindle_runner.__version__ == "0.0.0"
+    assert spindle_runner.__version__ == "0.1.0"
 
 
 def test_fake_satisfies_protocol() -> None:
