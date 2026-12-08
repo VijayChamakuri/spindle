@@ -155,16 +155,103 @@ Commands from the repository root and their output files.
 - [sched-overhead-mac-cpu-rust](results/m4/sched-overhead-mac-cpu-rust.json) · `cargo run --release --locked -p spindle-core --bin sched-overhead` · raw samples are in the same file
 - [sched-overhead-mac-cpu-python](results/m4/sched-overhead-mac-cpu-python.json) · `uv run --project python/spindle_runner python bench/sched_overhead.py` · raw samples are in the same file
 
-## Rented GPU ([named GPU])
+## M5 GPU (NVIDIA RTX A6000)
 
-| Metric | Value | Spread | Source |
+Lambda single-GPU run. Reported device memory 46068 MiB, driver 580.105.08, CUDA 13.2, Torch 2.15.0+cu132, Triton 3.9.0. Measured at clean commit `1d9b7bfb297d8c033f18f3b006421228196c2316`. [Run metadata](results/m5/stop-rule.json)
+
+### CUDA kernel correctness
+
+| Check | Cases | Measured max abs difference | Limit |
 | --- | --- | --- | --- |
-| Throughput vs HF generate | [X]x | [min / median / max] | [results JSON] |
-| Throughput ratio vs vLLM | [X] | [min / median / max] | [results JSON] |
-| Throughput ratio vs llama.cpp | [X] | [min / median / max] | [results JSON] |
-| TTFT p50 / p99 | [X] ms / [X] ms | [min / median / max] | [results JSON] |
-| Inter-token latency p50 / p99 | [X] ms / [X] ms | [min / median / max] | [results JSON] |
-| KV memory waste | [X]% | [min / median / max] | [results JSON] |
-| Prefix cache hit rate | [X]% | [min / median / max] | [results JSON] |
-| Prefix cache TTFT gain | [X] | [min / median / max] | [results JSON] |
-| Speculative decoding speedup | [X]x at [Y]% acceptance | [min / median / max] | [results JSON] |
+| FP32 attention | 36 | 1.54972e-06 | 1e-4 |
+| FP16 attention | 36 | 0.00195312 | 2e-2 |
+| BF16 attention | 36 | 0.0078125 | 2e-2 |
+| 0.5B FP32 logprob | 1 | 1.52588e-05 | 1e-4 |
+| 0.5B BF16 logprob | 1 | 0.140505 | Measured |
+
+The CUDA grid passed. [Per-case errors](results/m5/kernel-correctness-gpu.json)
+
+### BF16 kernel speed against contiguous PyTorch SDPA (FlashAttention)
+
+Timings are median (min / max) milliseconds per call over 5 runs of 30 calls. The ratio divides SDPA time by Triton time.
+
+| Batch | Context | Triton (ms) | SDPA (ms) | SDPA / Triton | Triton outcome |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 512 | 0.0365 (0.0353 / 0.0372) | 0.0380 (0.0379 / 0.0398) | 1.041x | Win |
+| 1 | 2048 | 0.0848 (0.0833 / 0.0849) | 0.0386 (0.0384 / 0.0406) | 0.455x | Loss |
+| 1 | 8192 | 0.4720 (0.4693 / 0.4757) | 0.0436 (0.0425 / 0.0451) | 0.092x | Loss |
+| 8 | 512 | 0.0401 (0.0400 / 0.0410) | 0.0386 (0.0381 / 0.0403) | 0.963x | Loss |
+| 8 | 2048 | 0.1384 (0.1381 / 0.1412) | 0.0657 (0.0642 / 0.0662) | 0.475x | Loss |
+| 8 | 8192 | 0.5732 (0.5363 / 0.5756) | 0.2242 (0.2233 / 0.2245) | 0.391x | Loss |
+| 32 | 512 | 0.1179 (0.1176 / 0.1193) | 0.0638 (0.0622 / 0.0645) | 0.541x | Loss |
+| 32 | 2048 | 0.5208 (0.4610 / 0.5251) | 0.2335 (0.2326 / 0.2337) | 0.448x | Loss |
+| 32 | 8192 | 2.0593 (1.9617 / 2.0801) | 0.8572 (0.8569 / 0.8580) | 0.416x | Loss |
+| 64 | 512 | 0.2042 (0.2036 / 0.2359) | 0.1365 (0.1358 / 0.1386) | 0.669x | Loss |
+| 64 | 2048 | 0.9831 (0.8931 / 0.9862) | 0.4961 (0.4867 / 0.5025) | 0.505x | Loss |
+| 64 | 8192 | 6.3796 (6.3331 / 6.4473) | 1.9060 (1.8999 / 1.9119) | 0.299x | Loss |
+
+FlashInfer installed successfully. The kernel benchmark reports that it could not run because `ninja` was unavailable (`[Errno 2] No such file or directory: 'ninja'`). [Install JSON](results/m5/flashinfer-install.json) · [Kernel benchmark JSON](results/m5/kernel-bench-gpu.json)
+
+### Greedy goldens
+
+The 0.5B run used the frozen Hugging Face reference. The 7B run used Hugging Face BF16 generation.
+
+| Model | Dtype | Exact prompts | Matching token positions | Source |
+| --- | --- | --- | --- | --- |
+| Qwen/Qwen2.5-0.5B-Instruct | float32 | 20/20 | 861/861 (100.00%) | [JSON](results/m5/golden-gpu-0.5b-fp32.json) |
+| Qwen/Qwen2.5-7B-Instruct | bfloat16 | 14/20 | 608/862 (70.53%) | [JSON](results/m5/golden-gpu-7b-bf16.json) |
+
+### Qwen 7B BF16 latency and throughput
+
+Each concurrency used 2 warmup rounds and 5 measured runs on the [frozen trace](bench/prompts/throughput_v1.jsonl) with a 64-token cap. Throughput and latency show median (min / max) across runs. TTFT starts at client dispatch. Per-run output totals are shown because HF and Spindle generated different token counts.
+
+| Concurrency | Engine | Output tokens/s | Tokens per run | TTFT (ms) | Inter-token gap (ms) | End-to-end (ms) | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Rust gateway | 33.87 (33.81 / 33.93) | 1745 | p50 46.71 (46.56 / 46.84)<br>p99 77.79 (75.30 / 90.02) | p50 29.12 (29.03 / 29.17)<br>p99 30.03 (29.84 / 30.25) | p50 1875.67 (1871.41 / 1885.78)<br>p99 1920.47 (1914.10 / 1944.47) | [JSON](results/m5/latency-gpu-spindle-rust.json) |
+| 1 | Python, graphs on | 36.57 (36.51 / 36.63) | 1745 | p50 44.16 (43.87 / 44.46)<br>p99 76.36 (69.19 / 80.86) | p50 26.99 (26.96 / 27.02)<br>p99 27.71 (27.64 / 28.04) | p50 1741.38 (1738.94 / 1744.15)<br>p99 1770.00 (1766.52 / 1788.83) | [JSON](results/m5/latency-gpu-spindle-python.json) |
+| 1 | HF generate | 34.08 (34.01 / 34.15) | 1747 | p50 38.04 (37.77 / 38.11)<br>p99 68.23 (63.13 / 71.80) | p50 28.96 (28.94 / 28.97)<br>p99 32.13 (30.19 / 35.21) | p50 1862.95 (1861.53 / 1864.59)<br>p99 1929.22 (1915.64 / 1935.59) | [JSON](results/m5/latency-gpu-hf-generate.json) |
+| 4 | Rust gateway | 113.53 (113.19 / 114.33) | 1743 | p50 69.83 (69.54 / 70.16)<br>p99 203.15 (201.41 / 222.01) | p50 30.18 (29.85 / 30.21)<br>p99 73.93 (73.32 / 74.43) | p50 2085.39 (2068.83 / 2103.46)<br>p99 2180.87 (2159.19 / 2209.66) | [JSON](results/m5/latency-gpu-spindle-rust.json) |
+| 4 | Python, graphs on | 121.87 (121.82 / 121.97) | 1743 | p50 66.12 (66.01 / 66.36)<br>p99 190.85 (182.85 / 197.51) | p50 27.97 (27.97 / 27.98)<br>p99 69.93 (69.69 / 69.96) | p50 1944.69 (1943.98 / 1945.73)<br>p99 2048.08 (2043.02 / 2050.88) | [JSON](results/m5/latency-gpu-spindle-python.json) |
+| 4 | HF generate | 33.59 (33.41 / 33.60) | 1747 | p50 5585.97 (5480.06 / 5624.99)<br>p99 5826.70 (5794.02 / 5847.35) | p50 28.96 (28.95 / 28.99)<br>p99 39.40 (37.49 / 40.01) | p50 7077.66 (6978.96 / 7172.62)<br>p99 7668.56 (7630.37 / 7721.31) | [JSON](results/m5/latency-gpu-hf-generate.json) |
+| 8 | Rust gateway | 188.74 (188.00 / 191.16) | 1743 | p50 107.37 (103.78 / 120.84)<br>p99 379.12 (360.43 / 391.98) | p50 30.72 (30.42 / 30.87)<br>p99 103.49 (102.62 / 112.30) | p50 2283.13 (2245.22 / 2290.06)<br>p99 2584.98 (2558.77 / 2594.43) | [JSON](results/m5/latency-gpu-spindle-rust.json) |
+| 8 | Python, graphs on | 202.98 (202.40 / 203.89) | 1743 | p50 73.63 (70.17 / 83.27)<br>p99 355.98 (335.21 / 370.29) | p50 28.25 (28.22 / 28.29)<br>p99 109.57 (109.20 / 127.57) | p50 2126.60 (2122.22 / 2139.76)<br>p99 2412.16 (2381.10 / 2419.42) | [JSON](results/m5/latency-gpu-spindle-python.json) |
+| 8 | HF generate | 33.50 (33.47 / 33.57) | 1747 | p50 11166.64 (11137.89 / 11197.64)<br>p99 13348.22 (13335.42 / 13356.44) | p50 28.96 (28.95 / 28.99)<br>p99 39.53 (38.53 / 40.00) | p50 12661.11 (12655.75 / 12806.36)<br>p99 15073.07 (15050.29 / 15116.69) | [JSON](results/m5/latency-gpu-hf-generate.json) |
+| 16 | Rust gateway | 316.13 (313.04 / 321.26) | 1729 | p50 450.42 (414.86 / 456.42)<br>p99 773.56 (762.96 / 779.32) | p50 31.22 (30.98 / 31.74)<br>p99 77.13 (76.81 / 191.34) | p50 2415.43 (2363.76 / 2442.51)<br>p99 3039.94 (3003.92 / 3091.16) | [JSON](results/m5/latency-gpu-spindle-rust.json) |
+| 16 | Python, graphs on | 335.92 (333.26 / 337.34) | 1729 | p50 270.42 (255.83 / 275.78)<br>p99 736.55 (712.71 / 793.54) | p50 29.12 (29.08 / 29.15)<br>p99 305.85 (304.16 / 314.79) | p50 2244.34 (2229.75 / 2250.14)<br>p99 2903.40 (2873.58 / 2962.02) | [JSON](results/m5/latency-gpu-spindle-python.json) |
+| 16 | HF generate | 33.40 (33.37 / 33.47) | 1747 | p50 21367.93 (21280.78 / 21449.62)<br>p99 27982.27 (27917.28 / 28129.57) | p50 28.98 (28.98 / 29.05)<br>p99 39.98 (39.05 / 40.35) | p50 23204.43 (23118.51 / 23290.00)<br>p99 29821.65 (29755.47 / 29971.67) | [JSON](results/m5/latency-gpu-hf-generate.json) |
+| 16 | Python, graphs off | 306.46 (281.53 / 308.02) | 1729 | p50 273.35 (263.73 / 291.21)<br>p99 738.01 (718.90 / 770.89) | p50 33.46 (33.19 / 33.59)<br>p99 267.63 (231.91 / 468.73) | p50 2475.15 (2470.85 / 2907.47)<br>p99 3173.56 (3149.79 / 3216.61) | [JSON](results/m5/latency-gpu-spindle-python-graphs-off.json) |
+| 32 | Rust gateway | 492.12 (481.87 / 498.27) | 1731 | p50 1410.76 (1387.02 / 1443.47)<br>p99 1424.58 (1399.43 / 1456.43) | p50 32.31 (32.18 / 33.11)<br>p99 36.58 (36.11 / 36.98) | p50 3474.59 (3420.73 / 3538.26)<br>p99 3498.91 (3448.93 / 3576.39) | [JSON](results/m5/latency-gpu-spindle-rust.json) |
+| 32 | Python, graphs on | 513.70 (512.14 / 515.22) | 1731 | p50 757.92 (744.52 / 774.24)<br>p99 1414.63 (1393.39 / 1417.02) | p50 30.28 (30.20 / 30.30)<br>p99 489.57 (416.56 / 607.98) | p50 3317.95 (3304.71 / 3326.34)<br>p99 3356.68 (3344.20 / 3365.02) | [JSON](results/m5/latency-gpu-spindle-python.json) |
+| 32 | HF generate | 33.38 (33.31 / 33.46) | 1747 | p50 21522.19 (21336.95 / 21564.40)<br>p99 49869.41 (49704.74 / 49988.96) | p50 28.97 (28.96 / 28.98)<br>p99 40.26 (39.70 / 41.59) | p50 23365.03 (23174.66 / 23402.74)<br>p99 51718.99 (51589.58 / 51830.30) | [JSON](results/m5/latency-gpu-hf-generate.json) |
+| 32 | Python, graphs off | 455.48 (453.78 / 458.32) | 1731 | p50 785.73 (767.72 / 793.39)<br>p99 1403.63 (1385.53 / 1414.13) | p50 36.68 (36.59 / 36.73)<br>p99 609.75 (609.45 / 616.54) | p50 3745.20 (3721.57 / 3755.37)<br>p99 3780.24 (3757.46 / 3796.89) | [JSON](results/m5/latency-gpu-spindle-python-graphs-off.json) |
+
+### Rust throughput stop rule
+
+**Miss.** The gateway needed at least 0.95x standalone Python at every concurrency.
+
+| Concurrency | Rust / Python | Outcome |
+| --- | --- | --- |
+| 1 | 0.92617x | Miss |
+| 4 | 0.93157x | Miss |
+| 8 | 0.92982x | Miss |
+| 16 | 0.94109x | Miss |
+| 32 | 0.95798x | Pass |
+
+### Python with and without CUDA graphs
+
+| Concurrency | Graphs on (tokens/s) | Graphs off (tokens/s) | On / off |
+| --- | --- | --- | --- |
+| 16 | 335.92 (333.26 / 337.34) | 306.46 (281.53 / 308.02) | 1.096x |
+| 32 | 513.70 (512.14 / 515.22) | 455.48 (453.78 / 458.32) | 1.128x |
+
+Commands from the repository root and their output files.
+
+- [kernel-correctness-gpu](results/m5/kernel-correctness-gpu.json) · `bash scripts/gpu_m5.sh` · raw samples are in the same file
+- [kernel-bench-gpu](results/m5/kernel-bench-gpu.json) · `bash scripts/gpu_m5.sh` · raw samples are in the same file
+- [golden-gpu-0.5b-fp32](results/m5/golden-gpu-0.5b-fp32.json) · `bash scripts/gpu_m5.sh` · raw samples are in the same file
+- [golden-gpu-7b-bf16](results/m5/golden-gpu-7b-bf16.json) · `bash scripts/gpu_m5.sh` · raw samples are in the same file
+- [latency-gpu-spindle-rust](results/m5/latency-gpu-spindle-rust.json) · `bash scripts/gpu_m5.sh` · [raw samples](results/m5/latency-gpu-spindle-rust-samples.json)
+- [latency-gpu-spindle-python](results/m5/latency-gpu-spindle-python.json) · `bash scripts/gpu_m5.sh` · [raw samples](results/m5/latency-gpu-spindle-python-samples.json)
+- [latency-gpu-hf-generate](results/m5/latency-gpu-hf-generate.json) · `bash scripts/gpu_m5.sh` · [raw samples](results/m5/latency-gpu-hf-generate-samples.json)
+- [latency-gpu-spindle-python-graphs-off](results/m5/latency-gpu-spindle-python-graphs-off.json) · `bash scripts/gpu_m5.sh` · [raw samples](results/m5/latency-gpu-spindle-python-graphs-off-samples.json)
+- [stop-rule](results/m5/stop-rule.json) · `bash scripts/gpu_m5.sh` · raw samples are in the same file

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "git_sha": "1d9b7bfb297d8c033f18f3b006421228196c2316",
+  "git_dirty": false,
+  "mode": "gpu",
+  "gpu": "NVIDIA RTX A6000",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "gpu_memory": "46068 MiB",
+  "command": "bash scripts/gpu_m5.sh",
+  "stage_command": "",
+  "model": {
+    "name": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "dtype": "bfloat16"
+  },
+  "checks": {
+    "cuda_tolerance": "pass",
+    "fp32_logprob": "pass",
+    "golden_0.5b_fp32": "pass",
+    "rust_at_least_0.95x_python": "miss",
+    "speed_vs_sdpa": "published",
+    "speed_vs_flashinfer": "not run"
+  },
+  "throughput_ratios": {
+    "1": 0.9261748168566121,
+    "4": 0.9315661939071521,
+    "8": 0.9298206776410068,
+    "16": 0.9410863637330936,
+    "32": 0.957984927197304
+  },
+  "graph_speedup": {
+    "16": 1.0961328751395085,
+    "32": 1.1278235657773097
+  },
+  "stages": {
+    "uv-download": true,
+    "uv-install": true,
+    "dependencies": true,
+    "cuda-dependencies": true,
+    "flashinfer-install": true,
+    "rustup-download": true,
+    "rustup-install": true,
+    "gateway-build": true,
+    "versions": true,
+    "checkpoint-0.5b": true,
+    "checkpoint-7b": true,
+    "kernel-correctness-gpu": true,
+    "kernel-bench-gpu": true,
+    "golden-gpu-0.5b-fp32": true,
+    "golden-gpu-7b-bf16": true,
+    "latency-gpu-spindle-rust": true,
+    "latency-gpu-spindle-python": true,
+    "latency-gpu-hf-generate": true,
+    "latency-gpu-spindle-python-graphs-off": true
+  }
+}
