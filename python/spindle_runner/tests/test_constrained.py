@@ -14,7 +14,7 @@ from spindle_runner.kv_blocks import BlockAllocator, PagedKVPool
 from spindle_runner.model import load_eos_token_ids, load_model
 from spindle_runner.runtime import download_checkpoint
 from spindle_runner.tokenizer import FakeTokenizer, HFTokenizer
-from spindle_runner.worker import Decode, Extend, ModelWorker, Step, create_worker_app
+from spindle_runner.worker import Decode, Extend, ModelWorker, Step, create_worker_app, sample
 
 REPO = Path(__file__).resolve().parents[3]
 SCHEMAS = json.loads((REPO / "bench/prompts/schemas_v1.json").read_text("utf-8"))
@@ -25,7 +25,7 @@ PROMPTS = [
 ]
 
 
-def _generate_constrained(worker: ModelWorker, body: dict) -> str:
+def _generate(worker: ModelWorker, body: dict) -> str:
     prepared = worker.prepare(body)
     prompt = prepared["prompt"]
     max_new = prepared["max_new_tokens"]
@@ -45,6 +45,7 @@ def _generate_constrained(worker: ModelWorker, body: dict) -> str:
                     max_new_tokens=max_new,
                     stop=prepared["stop"],
                     json_schema=prepared["json_schema"],
+                    sampling=prepared["sampling"],
                 )
             ],
         )
@@ -194,7 +195,7 @@ def test_all_schemas_all_golden_prompts_fake_worker() -> None:
     for entry in SCHEMAS:
         schema = entry["schema"]
         for item in PROMPTS:
-            text = _generate_constrained(
+            text = _generate(
                 worker,
                 {
                     "model": "spindle-fake",
@@ -210,7 +211,8 @@ def test_all_schemas_all_golden_prompts_fake_worker() -> None:
             jsonschema.validate(parsed, schema)
 
 
-def test_all_schemas_tiny_model(tiny_checkpoint) -> None:
+@pytest.fixture
+def tiny_worker(tiny_checkpoint) -> ModelWorker:
     model = load_model(tiny_checkpoint(tied=True, seed=5), dtype=torch.float32, device="cpu")
     cfg = RunnerConfig(providers="fake", max_new_tokens=64, kv_block_size=16, kv_num_blocks=64)
     worker = ModelWorker(cfg)
@@ -226,9 +228,15 @@ def test_all_schemas_tiny_model(tiny_checkpoint) -> None:
         dimensions=(64, 16),
     )
     worker.model_runner = PagedModelRunner(model, pool, attention="torch", cuda_graphs=False)
+    return worker
+
+
+@pytest.mark.parametrize("sampling", [{}, {"temperature": 1, "top_p": 0.9, "seed": 3}])
+def test_all_schemas_tiny_model(tiny_worker: ModelWorker, sampling: dict) -> None:
+    worker = tiny_worker
     for entry in SCHEMAS:
         schema = entry["schema"]
-        text = _generate_constrained(
+        text = _generate(
             worker,
             {
                 "model": "spindle-fake",
@@ -238,9 +246,31 @@ def test_all_schemas_tiny_model(tiny_checkpoint) -> None:
                     "type": "json_schema",
                     "json_schema": {"name": entry["id"], "schema": schema, "strict": True},
                 },
+                **sampling,
             },
         )
         jsonschema.validate(json.loads(text), schema)
+
+
+def test_sampling_tiny_model(tiny_worker: ModelWorker) -> None:
+    def run(**params) -> str:
+        body = {"model": "spindle-fake", "messages": PROMPTS[0]["messages"], "max_tokens": 32}
+        return _generate(tiny_worker, {**body, **params})
+
+    greedy = run()
+    assert run(temperature=0) == greedy
+    assert run(temperature=0, top_p=0.5) == greedy
+    assert run(temperature=1, top_p=1e-9) == greedy
+    assert run(temperature=1, seed=7) == run(temperature=1, seed=7)
+    assert run(temperature=2, seed=1) != run(temperature=2, seed=2)
+
+
+def test_sample_matches_softmax() -> None:
+    logits = torch.tensor([2.0, 1.0, 0.5, 0.0, -1.0])
+    generator = torch.Generator().manual_seed(0)
+    draws = [sample(logits, 1.0, 1.0, generator) for _ in range(10_000)]
+    freq = torch.bincount(torch.tensor(draws), minlength=5) / 10_000
+    assert (freq - torch.softmax(logits, -1)).abs().max() < 0.015
 
 
 @pytest.mark.real_model

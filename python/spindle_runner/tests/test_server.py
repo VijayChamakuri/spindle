@@ -84,8 +84,11 @@ def test_stop_sequence_ends_generation(client: TestClient) -> None:
     ("extra", "param"),
     [
         ({"temperature": 0.7}, "temperature"),
-        ({"temperature": 3}, "temperature"),
-        ({"top_p": 0.9}, "top_p"),
+        ({"temperature": 2.5}, "temperature"),
+        ({"top_p": 0}, "top_p"),
+        ({"top_p": 1.5}, "top_p"),
+        ({"seed": 1.5}, "seed"),
+        ({"seed": "1"}, "seed"),
         ({"n": 2}, "n"),
         ({"stream": "true"}, "stream"),
         ({"stream": True, "stream_options": {"include_usage": 1}}, "stream_options.include_usage"),
