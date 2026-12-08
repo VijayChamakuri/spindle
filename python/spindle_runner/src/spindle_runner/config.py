@@ -30,6 +30,7 @@ WEIGHTS_VAR = "SPINDLE_WEIGHTS"
 SPECULATIVE_VAR = "SPINDLE_SPECULATIVE"
 DRAFT_MODEL_ID_VAR = "SPINDLE_DRAFT_MODEL_ID"
 DRAFT_MODEL_REVISION_VAR = "SPINDLE_DRAFT_MODEL_REVISION"
+LORA_DIR_VAR = "SPINDLE_LORA_DIR"
 
 SUPPORTED_PROVIDERS = frozenset({"fake", "local"})
 SUPPORTED_DEVICES = frozenset({"cpu", "mps", "cuda"})
@@ -154,6 +155,7 @@ class RunnerConfig:
     speculative: str = DEFAULT_SPECULATIVE
     draft_model_id: str | None = None
     draft_model_revision: str | None = None
+    lora_dir: str | None = None
 
 
 def _choices(values: frozenset[str]) -> str:
@@ -167,7 +169,7 @@ def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
         ConfigError: (a ``ValueError``) naming the first invalid variable.
     """
     source: Mapping[str, str] = os.environ if env is None else env
-    return RunnerConfig(
+    cfg = RunnerConfig(
         providers=parse_var(
             source,
             PROVIDERS_VAR,
@@ -301,4 +303,12 @@ def load_config(env: Mapping[str, str] | None = None) -> RunnerConfig:
             lambda s: s if _REVISION_RE.match(s) else None,
             None,
         ),
+        lora_dir=parse_var(source, LORA_DIR_VAR, "a directory path", lambda s: s, None),
     )
+    if cfg.lora_dir is not None and (cfg.speculative != "off" or cfg.weights != "fp32"):
+        raise ConfigError(
+            LORA_DIR_VAR,
+            "SPINDLE_SPECULATIVE=off and SPINDLE_WEIGHTS=fp32 when LoRA is enabled",
+            f"speculative={cfg.speculative}, weights={cfg.weights}",
+        )
+    return cfg

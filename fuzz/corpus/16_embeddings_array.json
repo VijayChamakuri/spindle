@@ -1,0 +1,11 @@
+{
+  "method": "POST",
+  "path": "/v1/embeddings",
+  "body": {
+    "model": "spindle-fake",
+    "input": [
+      "hello",
+      "world"
+    ]
+  }
+}

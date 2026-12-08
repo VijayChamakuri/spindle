@@ -1,0 +1,32 @@
+{
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+    "model": "spindle-fake",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Paris"
+      },
+      {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "20C"
+      }
+    ],
+    "max_tokens": 4
+  }
+}

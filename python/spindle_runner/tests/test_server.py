@@ -89,7 +89,7 @@ def test_stop_sequence_ends_generation(client: TestClient) -> None:
         ({"n": 2}, "n"),
         ({"stream": "true"}, "stream"),
         ({"stream": True, "stream_options": {"include_usage": 1}}, "stream_options.include_usage"),
-        ({"tools": [{"type": "function", "function": {"name": "f"}}]}, "tools"),
+        ({"tools": "bad"}, "tools"),
         ({"max_tokens": 0}, "max_tokens"),
         ({"max_completion_tokens": "5"}, "max_completion_tokens"),
         ({"stop": 5}, "stop"),
@@ -107,7 +107,7 @@ def test_rejected_parameters_name_the_parameter(client: TestClient, extra, param
         ({"messages": MESSAGES}, "model"),
         ({"model": FAKE_MODEL_NAME}, "messages"),
         (
-            {"model": FAKE_MODEL_NAME, "messages": [{"role": "tool", "content": "x"}]},
+            {"model": FAKE_MODEL_NAME, "messages": [{"role": "function", "content": "x"}]},
             "messages[0].role",
         ),
         (

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from threading import Lock
 from time import perf_counter_ns
 from typing import Any
@@ -23,14 +24,27 @@ from spindle_runner.config import (
 from spindle_runner.constrained import ConstraintState, SchemaCache, VocabIndex
 from spindle_runner.kv_blocks import PagedKVPool, Segment, blocks_needed
 from spindle_runner.metrics import RunnerMetrics
-from spindle_runner.model import Qwen2Model, load_model, model_weight_bytes
+from spindle_runner.model import (
+    AdapterError,
+    LoraAdapter,
+    LoraBatch,
+    Qwen2Model,
+    load_model,
+    load_peft_adapter,
+    model_weight_bytes,
+)
 from spindle_runner.runtime import (
     FAKE_CONTEXT,
     FAKE_MODEL_NAME,
     download_checkpoint,
     load_local_model,
 )
-from spindle_runner.server import APIError, parse_chat_request, prepare_chat
+from spindle_runner.server import (
+    APIError,
+    parse_chat_request,
+    parse_embeddings_request,
+    prepare_chat,
+)
 from spindle_runner.speculative import Drafter, DraftModelDrafter, FakeDrafter, NgramDrafter
 from spindle_runner.streaming import CompletionText, first_stop
 from spindle_runner.tokenizer import FakeTokenizer
@@ -46,6 +60,8 @@ class Extend(BaseModel):
     stop: list[str]
     prompt: list[int] = Field(default_factory=list)
     json_schema: dict[str, Any] | None = None
+    tool_schemas: list[dict[str, Any]] | None = None
+    adapter: str | None = None
 
 
 class Decode(BaseModel):
@@ -75,12 +91,20 @@ class Completion:
     ids: list[int] = field(default_factory=list)
     history: list[int] = field(default_factory=list)
     constraint: ConstraintState | None = None
+    adapter: str | None = None
 
 
 def _fake_logits(preferred: int) -> torch.Tensor:
     logits = torch.arange(FAKE_VOCAB, dtype=torch.float32) * -1e-4
     logits[preferred] = 1.0
     return logits
+
+
+def _fake_embedding(tokens: list[int], offset: int = 0) -> list[float]:
+    vec = torch.zeros(64, dtype=torch.float32)
+    for i, tok in enumerate(tokens):
+        vec[(tok + i + offset) % 64] += 1.0
+    return torch.nn.functional.normalize(vec, p=2, dim=-1).tolist()
 
 
 class ModelWorker:
@@ -98,6 +122,8 @@ class ModelWorker:
         self.model_runner: PagedModelRunner | None = None
         self.weight_bytes = 0
         self._schema_cache: SchemaCache | None = None
+        self.adapters: dict[str, LoraAdapter] = {}
+        self._dtype = torch.float32
         if cfg.providers == "fake":
             self.name = FAKE_MODEL_NAME
             self.tokenizer = FakeTokenizer()
@@ -111,6 +137,7 @@ class ModelWorker:
             self.weight_bytes = model_weight_bytes(model)
             weight = model.embed.weight
             self._device = weight.device
+            self._dtype = weight.dtype
             pool = PagedKVPool(
                 None,
                 model.cfg.num_hidden_layers,
@@ -125,6 +152,115 @@ class ModelWorker:
             )
 
         self.drafter: Drafter | None = self._build_drafter(cfg, draft_model)
+        if cfg.lora_dir is not None:
+            self._load_startup_adapters(Path(cfg.lora_dir))
+
+    def _load_startup_adapters(self, root: Path) -> None:
+        if not root.is_dir():
+            raise ConfigError("SPINDLE_LORA_DIR", "an existing directory", str(root))
+        model = self.model_runner.model if self.model_runner is not None else None
+        for entry in sorted(root.iterdir()):
+            if not entry.is_dir():
+                continue
+            try:
+                adapter = load_peft_adapter(
+                    entry.name, entry, model, dtype=self._dtype, device=self._device
+                )
+            except AdapterError as err:
+                raise ConfigError("SPINDLE_LORA_DIR", str(err), str(entry)) from err
+            self.adapters[adapter.name] = adapter
+
+    def load_adapter(self, body: Any) -> dict[str, Any]:
+        if self.cfg.speculative != "off" or self.cfg.weights != "fp32":
+            raise APIError(
+                400,
+                "LoRA requires SPINDLE_SPECULATIVE=off and SPINDLE_WEIGHTS=fp32",
+                param="adapter",
+            )
+        if not isinstance(body, dict):
+            raise APIError(400, "request body must be a JSON object", param="body")
+        name = body.get("name")
+        path = body.get("path")
+        if not isinstance(name, str) or not name:
+            raise APIError(400, "'name' is required and must be a non-empty string", param="name")
+        if not isinstance(path, str) or not path:
+            raise APIError(400, "'path' is required and must be a non-empty string", param="path")
+        if name == self.name:
+            raise APIError(400, "adapter name cannot match base model name", param="name")
+        model = self.model_runner.model if self.model_runner is not None else None
+        try:
+            adapter = load_peft_adapter(name, path, model, dtype=self._dtype, device=self._device)
+        except AdapterError as err:
+            raise APIError(400, str(err), param="path") from err
+        with self.lock:
+            if name in self.adapters:
+                raise APIError(409, f"adapter '{name}' is already loaded", param="name")
+            self.adapters[name] = adapter
+        return {
+            "id": adapter.name,
+            "object": "adapter",
+            "rank": adapter.rank,
+            "alpha": adapter.alpha,
+            "target_modules": list(adapter.target_modules),
+        }
+
+    def unload_adapter(self, name: str) -> dict[str, Any]:
+        with self.lock:
+            if name not in self.adapters:
+                raise APIError(404, f"adapter '{name}' is not loaded", param="name")
+            del self.adapters[name]
+        return {"id": name, "object": "adapter", "deleted": True}
+
+    def _resolve_adapter(self, name: str | None) -> LoraAdapter | None:
+        if name is None:
+            return None
+        adapter = self.adapters.get(name)
+        if adapter is None:
+            raise APIError(400, f"unknown adapter '{name}'", param="adapter")
+        return adapter
+
+    def embed(self, body: Any) -> dict[str, Any]:
+        model_name, texts = parse_embeddings_request(body)
+        with self.lock:
+            if model_name == self.name:
+                adapter = None
+            elif model_name in self.adapters:
+                adapter = self.adapters[model_name]
+            else:
+                raise APIError(
+                    404,
+                    f"the model '{model_name}' does not exist; this server serves '{self.name}'",
+                    param="model",
+                    code="model_not_found",
+                )
+            token_lists: list[list[int]] = []
+            for i, text in enumerate(texts):
+                ids = self.tokenizer.encode(text)
+                if not ids:
+                    raise APIError(400, f"input[{i}] tokenized to zero tokens", param="input")
+                if len(ids) > self.max_context:
+                    raise APIError(
+                        400,
+                        f"input[{i}] ({len(ids)} tokens) exceeds context {self.max_context}",
+                        param="input",
+                    )
+                token_lists.append(ids)
+            data = []
+            total = 0
+            for i, ids in enumerate(token_lists):
+                total += len(ids)
+                if self.model_runner is None:
+                    vec = _fake_embedding(ids, adapter.fake_offset if adapter is not None else 0)
+                else:
+                    lora = LoraBatch.from_segments([adapter], [len(ids)], self._device)
+                    vec = self.model_runner.embed_tokens(ids, lora=lora)
+                data.append({"object": "embedding", "index": i, "embedding": vec})
+        return {
+            "object": "list",
+            "data": data,
+            "model": model_name,
+            "usage": {"prompt_tokens": total, "total_tokens": total},
+        }
 
     def _build_drafter(self, cfg: RunnerConfig, draft_model: Qwen2Model | None) -> Drafter | None:
         if cfg.speculative == "off":
@@ -160,8 +296,14 @@ class ModelWorker:
 
     def prepare(self, body: Any) -> dict:
         req = parse_chat_request(body)
+        adapter_names = frozenset(self.adapters.keys())
         prompt, max_tokens = prepare_chat(
-            req, self.name, self.tokenizer, self.cfg.max_new_tokens, self.max_context
+            req,
+            self.name,
+            self.tokenizer,
+            self.cfg.max_new_tokens,
+            self.max_context,
+            adapters=adapter_names,
         )
         if req.stream and self.tokenizer.incremental_decoder() is None:
             raise APIError(400, "streaming requires a byte-level tokenizer", param="stream")
@@ -170,6 +312,10 @@ class ModelWorker:
             "max_new_tokens": max_tokens,
             "stop": req.stop,
             "json_schema": req.json_schema,
+            "tool_schemas": req.tool_schemas,
+            "tool_mode": req.tool_choice,
+            "tool_names": [t["function"]["name"] for t in req.tools] if req.tools else [],
+            "adapter": req.model if req.model in adapter_names else None,
         }
 
     def step(self, batch: Step) -> dict:
@@ -213,14 +359,24 @@ class ModelWorker:
                 need_verify = spec_drafted > 0 or any(
                     self.completions[e.id].constraint is not None for e in batch.decode
                 )
+                decode_adapters = [
+                    self._resolve_adapter(self.completions[e.id].adapter) for e in batch.decode
+                ]
                 if not need_verify:
                     ids = [entry.token for entry in batch.decode]
                     if self.model_runner is None:
-                        output = [(token + 1) % FAKE_VOCAB for token in ids]
+                        output = [
+                            (token + 1 + (ad.fake_offset if ad is not None else 0)) % FAKE_VOCAB
+                            for token, ad in zip(ids, decode_adapters, strict=True)
+                        ]
                     else:
+                        lora = LoraBatch.from_segments(
+                            decode_adapters, [1] * len(ids), self._device
+                        )
                         output = self.model_runner.decode_tokens(
                             ids,
                             [Segment(e.id, e.position, 1, e.blocks) for e in batch.decode],
+                            lora=lora,
                         )
                     for entry, token in zip(batch.decode, output, strict=True):
                         self.completions[entry.id].position += 1
@@ -235,11 +391,18 @@ class ModelWorker:
                             Segment(e.id, e.position, len(seq), e.blocks)
                             for e, seq in zip(batch.decode, seqs, strict=True)
                         ]
-                        all_logits = self.model_runner.extend_logits_batch(seqs, segments)
+                        lora = LoraBatch.from_segments(
+                            decode_adapters, [len(seq) for seq in seqs], self._device
+                        )
+                        all_logits = self.model_runner.extend_logits_batch(
+                            seqs, segments, lora=lora
+                        )
                     else:
                         all_logits = None
                     offset = 0
-                    for entry, draft, seq in zip(batch.decode, drafts, seqs, strict=True):
+                    for entry, draft, seq, ad in zip(
+                        batch.decode, drafts, seqs, decode_adapters, strict=True
+                    ):
                         state = self.completions[entry.id]
                         seq_logits = (
                             all_logits[offset : offset + len(seq)]
@@ -247,12 +410,13 @@ class ModelWorker:
                             else None
                         )
                         offset += len(seq)
+                        shift = ad.fake_offset if ad is not None else 0
                         accepted_ids: list[int] = []
                         for j in range(len(seq)):
                             if seq_logits is not None:
                                 row_logits = seq_logits[j]
                             else:
-                                row_logits = _fake_logits((seq[j] + 1) % FAKE_VOCAB)
+                                row_logits = _fake_logits((seq[j] + 1 + shift) % FAKE_VOCAB)
                             if state.constraint is not None:
                                 target_tok = state.constraint.pick_token(
                                     row_logits, state.max_tokens - state.generated
@@ -260,7 +424,7 @@ class ModelWorker:
                             elif seq_logits is not None:
                                 target_tok = int(row_logits.argmax().item())
                             else:
-                                target_tok = (seq[j] + 1) % FAKE_VOCAB
+                                target_tok = (seq[j] + 1 + shift) % FAKE_VOCAB
                             tokens.append(self.accept(entry.id, target_tok))
                             accepted_ids.append(target_tok)
                             if state.finished or j >= len(draft) or target_tok != draft[j]:
@@ -277,16 +441,26 @@ class ModelWorker:
 
             for entry in batch.extend:
                 end = entry.position + len(entry.tokens)
+                adapter = self._resolve_adapter(entry.adapter)
+                lora = (
+                    LoraBatch.from_segments([adapter], [len(entry.tokens)], self._device)
+                    if adapter is not None
+                    else None
+                )
                 if entry.sample:
                     if entry.id in self.completions:
                         raise APIError(400, "duplicate prefill", param="extend")
-                    constraint = (
-                        self._get_schema_cache().state_for(entry.json_schema)
-                        if entry.json_schema is not None
-                        else None
-                    )
+                    if entry.tool_schemas is not None:
+                        constraint: ConstraintState | None = self._get_schema_cache().state_for_any(
+                            entry.tool_schemas
+                        )
+                    elif entry.json_schema is not None:
+                        constraint = self._get_schema_cache().state_for(entry.json_schema)
+                    else:
+                        constraint = None
                     if self.model_runner is None:
-                        preferred = (entry.tokens[-1] + 1) % FAKE_VOCAB
+                        shift = adapter.fake_offset if adapter is not None else 0
+                        preferred = (entry.tokens[-1] + 1 + shift) % FAKE_VOCAB
                         token = (
                             constraint.pick_token(_fake_logits(preferred), entry.max_new_tokens)
                             if constraint is not None
@@ -296,11 +470,13 @@ class ModelWorker:
                         segment = Segment(entry.id, entry.position, len(entry.tokens), entry.blocks)
                         if constraint is not None:
                             logits = self.model_runner.extend_logits(
-                                entry.tokens, segment, last_only=True
+                                entry.tokens, segment, last_only=True, lora=lora
                             )[-1]
                             token = constraint.pick_token(logits, entry.max_new_tokens)
                         else:
-                            token = self.model_runner.prefill_tokens(entry.tokens, segment)
+                            token = self.model_runner.prefill_tokens(
+                                entry.tokens, segment, lora=lora
+                            )
                     decoder = self.tokenizer.incremental_decoder()
                     codec = CompletionText(decoder, entry.stop) if decoder is not None else None
                     history = list(entry.prompt) if entry.prompt else list(entry.tokens)
@@ -311,11 +487,12 @@ class ModelWorker:
                         end,
                         history=history,
                         constraint=constraint,
+                        adapter=entry.adapter,
                     )
                     tokens.append(self.accept(entry.id, token))
                 elif self.model_runner is not None:
                     segment = Segment(entry.id, entry.position, len(entry.tokens), entry.blocks)
-                    self.model_runner.prefill_tokens(entry.tokens, segment)
+                    self.model_runner.prefill_tokens(entry.tokens, segment, lora=lora)
 
             compute_ns = perf_counter_ns() - start
             self.compute.observe(compute_ns / 1e9)
@@ -399,6 +576,7 @@ def create_worker_app(worker: ModelWorker) -> FastAPI:
             "weights": worker.cfg.weights,
             "weight_bytes": worker.weight_bytes,
             "speculative": worker.cfg.speculative,
+            "adapters": sorted(worker.adapters.keys()),
         }
 
     @app.get("/metrics")
@@ -421,5 +599,29 @@ def create_worker_app(worker: ModelWorker) -> FastAPI:
     @app.post("/step")
     def step(batch: Step) -> dict:
         return worker.step(batch)
+
+    @app.post("/adapters")
+    async def load_adapter(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError as err:
+            raise APIError(400, "request body must be valid JSON", param="body") from err
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(worker.load_adapter, body)
+
+    @app.delete("/adapters/{name}")
+    def unload_adapter(name: str) -> dict:
+        return worker.unload_adapter(name)
+
+    @app.post("/embeddings")
+    async def embeddings(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError as err:
+            raise APIError(400, "request body must be valid JSON", param="body") from err
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(worker.embed, body)
 
     return app

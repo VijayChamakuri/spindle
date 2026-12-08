@@ -301,7 +301,7 @@ Commands from the repository root and their output files.
 
 ## M7 Mac (Mac CPU, Apple M2, float32)
 
-**Stop rule passed.** Measured back to back on `spindle-rust` at `18ec1b9` with 1 warmup and 3 measured runs per mode (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Speculative `ngram` matched 20/20 prompts (861 tokens). Constrained decoding validated 480/480 outputs across 24 committed schemas and 20 golden prompts.
+**Stop rule passed.** M7 ran on Gemini 4 Neon. Measured back to back on `spindle-rust` at `18ec1b9` with 1 warmup and 3 measured runs per mode (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Speculative `ngram` matched 20/20 prompts (861 tokens). Constrained decoding validated 480/480 outputs across 24 committed schemas and 20 golden prompts.
 
 ### Speculative decoding (`off` vs `ngram`, K=4)
 
@@ -312,11 +312,13 @@ Commands from the repository root and their output files.
 
 ### Weight-only quantization (`fp32` vs `int8` vs `int4` group 128)
 
-| Weights | Resident weight memory | Golden vs fp32 | c1 (tokens/s) | c8 (tokens/s) |
-| --- | --- | --- | --- | --- |
-| fp32 | 1884.6 MiB (1,976,131,072 B) | 20/20 (100.00%) | 20.96 (18.83 / 21.25) | 47.85 (46.38 / 48.16) |
-| int8 | 862.0 MiB (903,867,904 B) | 12/20 (75.87%) | 15.79 (15.71 / 16.03) (0.753x) | 47.50 (47.46 / 47.88) (0.993x) |
-| int4 | 700.9 MiB (734,920,192 B) | 4/20 (17.72%) | 6.57 (6.53 / 6.58) (0.313x) | 25.99 (25.74 / 27.05) (0.543x) |
+Golden token match rate is position by position, so one early divergence counts every later token as a miss. Median first divergence is the 0-based token index among diverging prompts (min / max), computed from the committed M7 samples.
+
+| Weights | Resident weight memory | Golden vs fp32 | Median first divergence | c1 (tokens/s) | c8 (tokens/s) |
+| --- | --- | --- | --- | --- | --- |
+| fp32 | 1884.6 MiB (1,976,131,072 B) | 20/20 (100.00%) | — | 20.96 (18.83 / 21.25) | 47.85 (46.38 / 48.16) |
+| int8 | 862.0 MiB (903,867,904 B) | 12/20 (75.87%) | 29.0 (3 / 52) | 15.79 (15.71 / 16.03) (0.753x) | 47.50 (47.46 / 47.88) (0.993x) |
+| int4 | 700.9 MiB (734,920,192 B) | 4/20 (17.72%) | 2.5 (0 / 10) | 6.57 (6.53 / 6.58) (0.313x) | 25.99 (25.74 / 27.05) (0.543x) |
 
 ### JSON-schema constrained decoding (`c1`)
 
@@ -335,3 +337,42 @@ Commands from the repository root and their output files.
 - [speculative](results/m7/speculative.json) · `uv run --project python/spindle_runner python bench/m7.py` · [raw samples](results/m7/speculative-samples.json)
 - [quantization](results/m7/quantization.json) · `uv run --project python/spindle_runner python bench/m7.py` · [raw samples](results/m7/quantization-samples.json)
 - [constrained](results/m7/constrained.json) · `uv run --project python/spindle_runner python bench/m7.py` · [raw samples](results/m7/constrained-samples.json)
+
+## M8 Mac (Mac CPU, Apple M2, float32)
+
+**Stop rule passed.** Measured on `spindle-rust` at `47bf1cf` (clean tree: `True`) with 1 warmup and 3 measured runs per mode at c8 (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Both LoRA adapters matched manual merged HF weights 20/20 token for token; mixed-batch parity passed; hot swap during c8 dropped 0 requests with 0 base-token mismatches.
+
+### Multi-LoRA c8 throughput (same session)
+
+| Adapters in batch | Output tokens/s | Ratio vs base | TTFT p50 (ms) | ITL p99 (ms) |
+| --- | --- | --- | --- | --- |
+| 0 (base) | 38.82 (38.16 / 43.05) | 1.000x | 543.43 (538.79 / 572.50) | 791.06 (601.31 / 827.62) |
+| 1 (base + lora_0) | 36.49 (31.31 / 42.77) | 0.940x (0.806 / 1.102) | 491.09 (441.28 / 533.40) | 1004.10 (558.59 / 1014.92) |
+| 4 (lora_0..3 mixed) | 41.72 (40.59 / 45.53) | 1.075x (1.045 / 1.173) | 504.43 (477.23 / 577.23) | 593.49 (504.83 / 696.42) |
+
+### Adapter hot-swap latency (5 repetitions)
+
+| Operation | Latency (ms) |
+| --- | --- |
+| Adapter load (`POST /v1/adapters`) | 3.14 (2.86 / 20.35) |
+| Adapter unload (`DELETE /v1/adapters/NAME`) | 1.28 (1.22 / 1.73) |
+
+### Fuzzing, shutdown, and embeddings
+
+| Check | Outcome |
+| --- | --- |
+| API fuzzing (seeded `proptest`) | 20000 iterations in 12.26s; 0 found, 0 fixed, 0 open (22 corpus seeds) |
+| Graceful shutdown (`SIGTERM`) | in-flight stream completed (16 tokens) in 2075.8 ms; new request HTTP 503; exit 0 |
+| Embeddings (`/v1/embeddings`) | max abs diff 0.00e+00 vs HF fp32 (limit 1e-4) |
+
+| Suite | Swap before | Swap after |
+| --- | --- | --- |
+| lora | 2945.62M | 3137.81M |
+| fuzz | 3081.81M | 3073.81M |
+| shutdown | 3073.81M | 3267.19M |
+
+Commands from the repository root and their output files.
+
+- [lora](results/m8/lora.json) · `uv run --project python/spindle_runner python bench/m8.py` · [raw samples](results/m8/lora-samples.json)
+- [fuzz](results/m8/fuzz.json) · `uv run --project python/spindle_runner python bench/m8.py` · [raw samples](results/m8/fuzz-samples.json)
+- [shutdown](results/m8/shutdown.json) · `uv run --project python/spindle_runner python bench/m8.py` · [raw samples](results/m8/shutdown-samples.json)

@@ -59,13 +59,20 @@ pub(crate) fn waste(reserved: usize, live: usize) -> f64 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum RadixParent {
+    Root(u64),
+    Block(BlockId),
+}
+
 struct Allocation {
     blocks: Vec<BlockId>,
     tokens: usize,
+    ns: u64,
 }
 
 struct Cached {
-    parent: Option<BlockId>,
+    parent: RadixParent,
     tokens: Vec<TokenId>,
     used: u64,
 }
@@ -74,7 +81,7 @@ pub struct BlockAllocator {
     free: VecDeque<BlockId>,
     refs: Vec<usize>,
     cached: Vec<Option<Cached>>,
-    radix: HashMap<Option<BlockId>, HashMap<Vec<TokenId>, BlockId>>,
+    radix: HashMap<RadixParent, HashMap<Vec<TokenId>, BlockId>>,
     evictable: BTreeSet<(u64, BlockId)>,
     clock: u64,
     owned: usize,
@@ -138,19 +145,19 @@ impl BlockAllocator {
         if !self.make_room(tokens.div_ceil(self.block_size)) {
             return Err(AllocatorError::OutOfBlocks(id));
         }
-        self.insert(id, Vec::new());
+        self.insert(id, 0, Vec::new());
         self.append_tokens(id, tokens)?;
         self.block_table(id)
     }
 
-    pub(crate) fn prefix(&self, tokens: &[TokenId]) -> Vec<BlockId> {
+    pub(crate) fn prefix(&self, ns: u64, tokens: &[TokenId]) -> Vec<BlockId> {
         let mut blocks = Vec::new();
         for chunk in tokens.chunks_exact(self.block_size) {
-            let Some(block) = self
-                .radix
-                .get(&blocks.last().copied())
-                .and_then(|edges| edges.get(chunk))
-            else {
+            let parent = blocks
+                .last()
+                .copied()
+                .map_or(RadixParent::Root(ns), RadixParent::Block);
+            let Some(block) = self.radix.get(&parent).and_then(|edges| edges.get(chunk)) else {
                 break;
             };
             blocks.push(*block);
@@ -158,7 +165,13 @@ impl BlockAllocator {
         blocks
     }
 
-    pub(crate) fn admit(&mut self, id: RequestId, prefix: Vec<BlockId>, chunk: usize) -> bool {
+    pub(crate) fn admit(
+        &mut self,
+        id: RequestId,
+        ns: u64,
+        prefix: Vec<BlockId>,
+        chunk: usize,
+    ) -> bool {
         let idle = prefix
             .iter()
             .filter(|&&block| self.refs[block] == 0)
@@ -166,12 +179,12 @@ impl BlockAllocator {
         if chunk.div_ceil(self.block_size) + idle > self.num_blocks() - self.owned {
             return false;
         }
-        self.insert(id, prefix);
+        self.insert(id, ns, prefix);
         self.append_tokens(id, chunk).unwrap();
         true
     }
 
-    fn insert(&mut self, id: RequestId, blocks: Vec<BlockId>) {
+    fn insert(&mut self, id: RequestId, ns: u64, blocks: Vec<BlockId>) {
         if self.freed.remove(&id) {
             self.recent.retain(|&freed| freed != id);
         }
@@ -180,7 +193,8 @@ impl BlockAllocator {
             self.retain(block);
         }
         self.live_tokens += tokens;
-        self.allocations.insert(id, Allocation { blocks, tokens });
+        self.allocations
+            .insert(id, Allocation { blocks, tokens, ns });
     }
 
     pub fn append_tokens(
@@ -227,9 +241,14 @@ impl BlockAllocator {
     }
 
     pub(crate) fn publish(&mut self, id: RequestId, tokens: &[TokenId], start: usize) {
+        let ns = self.allocations[&id].ns;
         for index in start / self.block_size..tokens.len() / self.block_size {
             let blocks = &self.allocations[&id].blocks;
-            let parent = index.checked_sub(1).map(|previous| blocks[previous]);
+            let parent = index
+                .checked_sub(1)
+                .map_or(RadixParent::Root(ns), |previous| {
+                    RadixParent::Block(blocks[previous])
+                });
             let block = blocks[index];
             let offset = index * self.block_size;
             let key = &tokens[offset..offset + self.block_size];
@@ -269,7 +288,7 @@ impl BlockAllocator {
             if let Some(node) = &mut self.cached[block] {
                 self.clock += 1;
                 node.used = self.clock;
-                if !self.radix.contains_key(&Some(block)) {
+                if !self.radix.contains_key(&RadixParent::Block(block)) {
                     self.evictable.insert((node.used, block));
                 }
             } else {
@@ -296,8 +315,8 @@ impl BlockAllocator {
         if edges.is_empty() {
             self.radix.remove(&node.parent);
         }
-        if let Some(parent) = node.parent {
-            if self.refs[parent] == 0 && !self.radix.contains_key(&Some(parent)) {
+        if let RadixParent::Block(parent) = node.parent {
+            if self.refs[parent] == 0 && !self.radix.contains_key(&RadixParent::Block(parent)) {
                 self.evictable
                     .insert((self.cached[parent].as_ref().unwrap().used, parent));
             }
@@ -388,7 +407,12 @@ impl BlockAllocator {
             for (index, &block) in entry.blocks.iter().enumerate() {
                 refs[block] += 1;
                 if let Some(node) = &self.cached[block] {
-                    assert_eq!(node.parent, index.checked_sub(1).map(|i| entry.blocks[i]));
+                    let expected = index
+                        .checked_sub(1)
+                        .map_or(RadixParent::Root(entry.ns), |i| {
+                            RadixParent::Block(entry.blocks[i])
+                        });
+                    assert_eq!(node.parent, expected);
                     assert!((index + 1) * self.block_size <= entry.tokens);
                 } else {
                     assert_eq!(refs[block], 1);
@@ -406,7 +430,7 @@ impl BlockAllocator {
             if let Some(node) = node {
                 nodes += 1;
                 assert_eq!(self.radix[&node.parent][&node.tokens], block);
-                if count == 0 && !self.radix.contains_key(&Some(block)) {
+                if count == 0 && !self.radix.contains_key(&RadixParent::Block(block)) {
                     evictable.insert((node.used, block));
                 }
             }
@@ -436,18 +460,18 @@ mod tests {
     fn evicts_oldest_idle_leaf_and_keeps_pinned_siblings() {
         let mut pool = BlockAllocator::new(4, 2, 1).unwrap();
         for (id, tokens) in [(0, [1, 2, 3, 4]), (1, [1, 2, 5, 6]), (2, [7, 8, 9, 10])] {
-            let prefix = pool.prefix(&tokens);
-            assert!(pool.admit(id, prefix.clone(), tokens.len() - prefix.len() * 2));
+            let prefix = pool.prefix(0, &tokens);
+            assert!(pool.admit(id, 0, prefix.clone(), tokens.len() - prefix.len() * 2));
             pool.publish(id, &tokens, prefix.len() * 2);
             pool.free(id).unwrap();
         }
-        let pinned = pool.prefix(&[1, 2, 5, 6]);
+        let pinned = pool.prefix(0, &[1, 2, 5, 6]);
         assert_eq!(pinned.len(), 2);
-        assert!(pool.admit(3, pinned.clone(), 0));
+        assert!(pool.admit(3, 0, pinned.clone(), 0));
         pool.allocate(4, 2).unwrap();
-        assert_eq!(pool.prefix(&[7, 8, 9, 10]).len(), 1);
-        assert_eq!(pool.prefix(&[1, 2, 5, 6]), pinned);
-        assert_eq!(pool.prefix(&[1, 2, 3, 4]).len(), 1);
+        assert_eq!(pool.prefix(0, &[7, 8, 9, 10]).len(), 1);
+        assert_eq!(pool.prefix(0, &[1, 2, 5, 6]), pinned);
+        assert_eq!(pool.prefix(0, &[1, 2, 3, 4]).len(), 1);
         pool.check_invariants();
     }
 }

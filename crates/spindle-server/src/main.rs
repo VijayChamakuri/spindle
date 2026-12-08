@@ -3,9 +3,12 @@
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use spindle_server::{router, AppState, Config};
 use tracing_subscriber::EnvFilter;
+
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -48,10 +51,17 @@ async fn main() -> ExitCode {
 
     let app = router(state.clone());
     let signal_state = state.clone();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        signal_state.begin_drain();
+        let _ = tokio::time::timeout(DRAIN_TIMEOUT, signal_state.wait_drained()).await;
+        signal_state.shutdown();
+        let _ = stop_tx.send(());
+    });
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            signal_state.shutdown();
+            let _ = stop_rx.await;
         })
         .await;
     state.shutdown();

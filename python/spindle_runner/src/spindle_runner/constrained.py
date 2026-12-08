@@ -322,10 +322,24 @@ class SchemaDFA:
 
 
 def compile_schema(schema: dict[str, Any]) -> SchemaDFA:
-    validate_schema(schema)
+    return compile_schemas([schema])
+
+
+def compile_schemas(schemas: list[dict[str, Any]]) -> SchemaDFA:
+    if not schemas:
+        raise SchemaError("at least one schema is required")
+    for schema in schemas:
+        validate_schema(schema)
     nfa = _NFA()
     start = nfa.state()
-    accept = nfa.compile(schema, start)
+    if len(schemas) == 1:
+        accept = nfa.compile(schemas[0], start)
+    else:
+        accept = nfa.state()
+        for schema in schemas:
+            branch = nfa.state()
+            nfa.add_eps(start, branch)
+            nfa.add_eps(nfa.compile(schema, branch), accept)
 
     start_set = nfa.closure({start})
     state_ids: dict[frozenset[int], int] = {start_set: 0}
@@ -498,11 +512,14 @@ class SchemaCache:
         self._maskers: dict[str, SchemaMasker] = {}
 
     def state_for(self, schema: dict[str, Any]) -> ConstraintState:
-        key = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+        return self.state_for_any([schema])
+
+    def state_for_any(self, schemas: list[dict[str, Any]]) -> ConstraintState:
+        key = json.dumps(schemas, sort_keys=True, separators=(",", ":"))
         masker = self._maskers.get(key)
         if masker is None:
             if len(self._maskers) >= self.max_entries:
                 del self._maskers[next(iter(self._maskers))]
-            masker = SchemaMasker(compile_schema(schema), self.vocab, self.device)
+            masker = SchemaMasker(compile_schemas(schemas), self.vocab, self.device)
             self._maskers[key] = masker
         return ConstraintState(masker)

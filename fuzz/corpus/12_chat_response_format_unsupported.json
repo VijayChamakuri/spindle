@@ -1,0 +1,22 @@
+{
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+    "model": "spindle-fake",
+    "messages": [
+      {
+        "role": "user",
+        "content": "ok?"
+      }
+    ],
+    "response_format": {
+      "type": "json_schema",
+      "json_schema": {
+        "name": "bad",
+        "schema": {
+          "$ref": "#/defs/x"
+        }
+      }
+    }
+  }
+}

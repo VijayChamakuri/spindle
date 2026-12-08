@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/v1/adapters",
+  "body": {
+    "name": "a1",
+    "path": "/nonexistent/adapter"
+  }
+}

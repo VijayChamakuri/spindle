@@ -1,0 +1,5 @@
+{
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body_raw": "{broken"
+}
