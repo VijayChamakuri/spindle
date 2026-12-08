@@ -4,6 +4,15 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
+**M9a (GPU comparison harness, regression gate, profiler tooling).**
+Built and dry-ran on Mac ($0, no rental): unattended A6000 script
+(`scripts/gpu_m9.sh`) covering HF generate, Spindle Rust, vLLM (`0.34.0`), and
+llama.cpp (`b13065`) on pinned `Qwen/Qwen2.5-7B-Instruct` (`a09a354`), Spindle 7B
+extras and `py-spy`/Rust/`torch.profiler` tooling, M9 `BENCHMARKS.md` renderer,
+and `$0` CI regression gate (`scripts/bench_gate.py` + `workflow_dispatch`
+tarball workflow). M9b runs the rented A6000 session and publishes GPU results.
+[ADR 0011](docs/adr/0011-m9-gpu-comparison-and-gate.md) · [GPU runbook](bench/README.md#rented-gpu-comparison-runbook-m9)
+
 **M8 (multi-LoRA hot swap, tool calling, embeddings, API fuzzing, graceful shutdown).**
 All M8 stop-rule checks passed on Mac CPU (`47bf1cf`, `git_dirty: false`):
 all-off golden 20/20 (861 tokens), both LoRA adapters 20/20 vs manual merged HF

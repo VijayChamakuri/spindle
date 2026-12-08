@@ -49,6 +49,8 @@ pub(crate) struct Prepared {
     pub tool_names: Vec<String>,
     #[serde(default)]
     pub adapter: Option<String>,
+    #[serde(default)]
+    pub ignore_eos: bool,
 }
 
 pub(crate) enum PrepareError {
@@ -67,6 +69,8 @@ pub(crate) struct ExtendEntry {
     pub tool_schemas: Option<Vec<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adapter: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_eos: bool,
 }
 
 #[derive(Serialize)]

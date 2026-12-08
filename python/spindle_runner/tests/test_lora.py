@@ -13,6 +13,7 @@ from spindle_runner.batched_engine import PagedModelRunner
 from spindle_runner.config import ConfigError, RunnerConfig, load_config
 from spindle_runner.kv_blocks import PagedKVPool, Segment
 from spindle_runner.model import AdapterError, LoraBatch, Qwen2Config, Qwen2Model, load_peft_adapter
+from spindle_runner.server import APIError
 from spindle_runner.worker import ModelWorker
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -115,12 +116,43 @@ def test_lora_validation_errors(tmp_path: Path) -> None:
         load_peft_adapter("wrong_dims", bad, model)
 
 
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        ({"use_rslora": True}, "use_rslora"),
+        ({"use_dora": True}, "use_dora"),
+        ({"fan_in_fan_out": True}, "fan_in_fan_out"),
+        ({"bias": "all"}, "bias"),
+        ({"bias": "lora_only"}, "bias"),
+    ],
+)
+def test_lora_rejects_unsupported_peft_options(tmp_path: Path, patch: dict, match: str) -> None:
+    ad = make_adapter(tmp_path / "opt", seed=5, dims=TINY_DIMS, rank=4)
+    cfg_path = ad / "adapter_config.json"
+    cfg = json.loads(cfg_path.read_text("utf-8")) | patch
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(AdapterError, match=match):
+        load_peft_adapter("opt", ad, _tiny_model())
+    worker = ModelWorker(RunnerConfig(providers="fake", mode="worker"))
+    with pytest.raises(APIError) as exc:
+        worker.load_adapter({"name": "opt", "path": str(ad)})
+    assert exc.value.status == 400 and match in exc.value.message
+    with pytest.raises(ConfigError, match=match):
+        ModelWorker(RunnerConfig(providers="fake", mode="worker", lora_dir=str(tmp_path)))
+
+
 def test_lora_matches_merged_and_mixed_batch(tmp_path: Path) -> None:
     model = _tiny_model()
     d0 = make_adapter(tmp_path / "a0", seed=11, dims=TINY_DIMS, rank=4, scale=0.2)
-    d1 = make_adapter(tmp_path / "a1", seed=22, dims=TINY_DIMS, rank=4, scale=0.2)
+    all_targets = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+    d1 = make_adapter(
+        tmp_path / "a1", seed=22, dims=TINY_DIMS, rank=4, targets=all_targets, scale=0.2
+    )
     a0 = load_peft_adapter("a0", d0, model)
     a1 = load_peft_adapter("a1", d1, model)
+    assert any(proj == "gate" for _, proj in a1.weights)
+    assert any(proj == "up" for _, proj in a1.weights)
+    assert any(proj == "down" for _, proj in a1.weights)
     m0 = merge_peft_into_model(model, d0)
     m1 = merge_peft_into_model(model, d1)
 

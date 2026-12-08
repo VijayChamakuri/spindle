@@ -118,6 +118,12 @@ def load_peft_adapter(
     peft_type = cfg.get("peft_type", "LORA")
     if peft_type != "LORA":
         raise AdapterError(f"unsupported peft_type: {peft_type!r}")
+    for flag in ("use_rslora", "use_dora", "fan_in_fan_out"):
+        if cfg.get(flag):
+            raise AdapterError(f"unsupported LoRA option: {flag}=true")
+    bias = cfg.get("bias", "none")
+    if bias not in (None, "none"):
+        raise AdapterError(f"unsupported LoRA bias: {bias!r} (only 'none' is supported)")
     rank = cfg.get("r")
     alpha = cfg.get("lora_alpha")
     if not isinstance(rank, int) or isinstance(rank, bool) or rank <= 0:
