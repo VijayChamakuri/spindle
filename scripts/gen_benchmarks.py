@@ -678,15 +678,23 @@ def mac_m6(sources: dict) -> str:
                     with_spread(prefix, f"{mode}_ttft_p99_c{level}"),
                 )
             )
+    rerun_sha = chunked["git_sha"][:7]
+    orig_sha = (
+        chunked["stop_rule_reference"]["git_sha"][:7]
+        if "stop_rule_reference" in chunked
+        else rerun_sha
+    )
     chunk_rows = []
     for level in chunked["concurrency"]:
         for mode in chunked["settings"]["modes"]:
             req_key = f"{mode}_prefix_request_hit_rate_c{level}"
             tok_key = f"{mode}_prefix_token_hit_rate_c{level}"
+            session_sha = orig_sha if mode == "all-off" else rerun_sha
             chunk_rows.append(
                 (
                     level,
                     mode,
+                    f"`{session_sha}`",
                     with_spread(chunked, req_key, fmt=".1%")
                     if req_key in chunked["metrics"]
                     else "—",
@@ -759,12 +767,16 @@ def mac_m6(sources: dict) -> str:
             "### Throughput trace",
             (
                 f"Both all-on and chunk-off use prefix caching and preemption. "
+                f"The `all-off` rows come from the first session (`{orig_sha}`) and the `all-on` "
+                f"and `chunk-off` rows come from the rerun (`{rerun_sha}`); only the same-session "
+                f"{ratio:.3f}x ratio from `{orig_sha}` is comparable. "
                 f"{link(chunked['trace'], 'Trace JSONL')}"
             ),
             table(
                 (
                     "Concurrency",
                     "Mode",
+                    "Session",
                     "Request hit rate",
                     "Token hit rate",
                     "Output tokens/s",
@@ -774,6 +786,129 @@ def mac_m6(sources: dict) -> str:
             ),
             commands(
                 {f"results/m6/{name}.json": report for name, report in sources.items()}
+            ),
+        )
+    )
+
+
+def mac_m7(sources: dict) -> str:
+    spec = sources["speculative"]
+    quant = sources["quantization"]
+    cons = sources["constrained"]
+    passed = (
+        spec["checks"]["golden_off_pass"]
+        and spec["checks"]["golden_ngram_pass"]
+        and quant["checks"]["fp32_golden_pass"]
+        and cons["checks"]["validation_pass"]
+    )
+    spec_rows = []
+    for level in spec["concurrency"]:
+        speedup = with_spread(spec, f"ngram_speedup_c{level}", fmt=".3f", suffix="x")
+        if value(spec, f"ngram_speedup_c{level}") < 1:
+            speedup += " **Loss**"
+        spec_rows.append(
+            (
+                level,
+                with_spread(spec, f"off_throughput_c{level}"),
+                with_spread(spec, f"ngram_throughput_c{level}"),
+                speedup,
+                with_spread(spec, f"ngram_acceptance_rate_c{level}", fmt=".1%"),
+                with_spread(spec, f"off_inter_token_latency_p99_c{level}"),
+                with_spread(spec, f"ngram_inter_token_latency_p99_c{level}"),
+            )
+        )
+    quant_rows = []
+    for fmt in quant["settings"]["modes"]:
+        wbytes = int(value(quant, f"{fmt}_weight_bytes"))
+        mib = wbytes / (1024 * 1024)
+        c1 = with_spread(quant, f"{fmt}_throughput_c1")
+        c8 = with_spread(quant, f"{fmt}_throughput_c8")
+        if fmt != "fp32":
+            r1 = value(quant, f"{fmt}_vs_fp32_throughput_c1")
+            r8 = value(quant, f"{fmt}_vs_fp32_throughput_c8")
+            c1 += f" ({r1:.3f}x)"
+            c8 += f" ({r8:.3f}x)"
+        quant_rows.append(
+            (
+                fmt,
+                f"{mib:.1f} MiB ({wbytes:,} B)",
+                f"{int(value(quant, f'{fmt}_golden_prompts_matched'))}/20 "
+                f"({value(quant, f'{fmt}_golden_token_match_rate'):.2%})",
+                c1,
+                c8,
+            )
+        )
+    cons_rows = [
+        (
+            1,
+            with_spread(cons, "unconstrained_throughput_c1"),
+            with_spread(cons, "constrained_throughput_c1"),
+            with_spread(cons, "constrained_to_unconstrained_c1", fmt=".3f", suffix="x"),
+            f"{int(value(cons, 'pairs_valid'))}/{int(value(cons, 'pairs_total'))} "
+            f"({value(cons, 'validation_rate'):.0%})",
+        )
+    ]
+    swap_rows = [
+        (
+            name,
+            used_swap(report["swap_before"]["swapusage"]),
+            used_swap(report["swap_after"]["swapusage"]),
+        )
+        for name, report in sources.items()
+    ]
+    return "\n\n".join(
+        (
+            f"## M7 Mac ({mac_label(spec)})",
+            (
+                f"**Stop rule {'passed' if passed else 'missed'}.** Measured back to back on "
+                f"`spindle-rust` at `{spec['git_sha'][:7]}` with {spec['warmup_rounds']} warmup "
+                f"and {spec['runs']} measured runs per mode ({spec['settings']['max_new_tokens']}-token cap). "
+                f"Golden with everything off matched {int(value(spec, 'golden_off_prompts_matched'))}/20 "
+                f"prompts ({int(value(spec, 'golden_off_tokens_compared'))} tokens). "
+                f"Speculative `ngram` matched {int(value(spec, 'golden_ngram_prompts_matched'))}/20 "
+                f"prompts ({int(value(spec, 'golden_ngram_tokens_compared'))} tokens). "
+                f"Constrained decoding validated {int(value(cons, 'pairs_valid'))}/"
+                f"{int(value(cons, 'pairs_total'))} outputs across {int(value(cons, 'schemas_total'))} "
+                f"committed schemas and {int(value(cons, 'prompts_total'))} golden prompts."
+            ),
+            "### Speculative decoding (`off` vs `ngram`, K=4)",
+            table(
+                (
+                    "Concurrency",
+                    "Off (tokens/s)",
+                    "N-gram (tokens/s)",
+                    "Speedup",
+                    "Acceptance rate",
+                    "Off ITL p99 (ms)",
+                    "N-gram ITL p99 (ms)",
+                ),
+                spec_rows,
+            ),
+            "### Weight-only quantization (`fp32` vs `int8` vs `int4` group 128)",
+            table(
+                (
+                    "Weights",
+                    "Resident weight memory",
+                    "Golden vs fp32",
+                    "c1 (tokens/s)",
+                    "c8 (tokens/s)",
+                ),
+                quant_rows,
+            ),
+            "### JSON-schema constrained decoding (`c1`)",
+            table(
+                (
+                    "Concurrency",
+                    "Unconstrained (tokens/s)",
+                    "Constrained (tokens/s)",
+                    "Constrained / unconstrained",
+                    "Schema validation",
+                ),
+                cons_rows,
+            ),
+            table(("Suite", "Swap before", "Swap after"), swap_rows),
+            commands(
+                {f"results/m7/{name}.json": report for name, report in sources.items()}
             ),
         )
     )
@@ -808,6 +943,12 @@ def main() -> None:
     }
     if all((ROOT / path).exists() for path in m6.values()):
         sections.append(mac_m6({name: read(path) for name, path in m6.items()}))
+    m7 = {
+        name: f"results/m7/{name}.json"
+        for name in ("speculative", "quantization", "constrained")
+    }
+    if all((ROOT / path).exists() for path in m7.values()):
+        sections.append(mac_m7({name: read(path) for name, path in m7.items()}))
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 

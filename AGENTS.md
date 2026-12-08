@@ -95,8 +95,23 @@ reached 1.108x the pinned all-off control. The Mac CPU sweep runs with
 `uv run --project python/spindle_runner python bench/m6.py`.
 [Mac benchmarks](BENCHMARKS.md#m6-mac-mac-cpu-apple-m2-float32) · [ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md)
 
-Still planned are KV swap, sampling and constrained decoding (M7), and tool
-calling (M8).
+M7 adds greedy speculative decoding (`SPINDLE_SPECULATIVE=off|ngram|draft`,
+K=4) with batched verification, KV rollback, and Rust variable-step block
+accounting; weight-only quantization (`SPINDLE_WEIGHTS=fp32|int8|int4`, int8
+per-channel and int4 group-128); and OpenAI `response_format` JSON-schema
+constrained decoding with lazy per-state vocab masks. All M7 stop-rule checks
+passed on Mac CPU: all-off golden 20/20 (861 tokens), `ngram` golden 20/20
+(861 tokens), and 480/480 (100%) constrained validation across 24 schemas and
+20 golden prompts. `ngram` gave 0.962x at c1 and 1.222x at c8 (29.8%
+acceptance); `int8`/`int4` cut resident weight memory to 862.0 / 700.9 MiB
+(vs 1884.6 MiB `fp32`) at 75.87% / 17.72% golden token match and 0.993x /
+0.543x c8 throughput; constrained decoding ran at 0.975x unconstrained c1
+throughput. Run `uv run --project python/spindle_runner python bench/m7.py`.
+[Mac M7 benchmarks](BENCHMARKS.md#m7-mac-mac-cpu-apple-m2-float32) · [ADR 0009](docs/adr/0009-m7-speculative-quant-constrained.md)
+
+Still planned are KV swap, multi-LoRA, tool calling, embeddings, API fuzzing,
+and graceful shutdown (M8), plus rented-GPU benchmarks vs HF, vLLM, and
+llama.cpp (M9).
 
 ## 5. Milestones (an ordered sequence; one PR each; no dates or schedule)
 - M0 Foundation: repo docs, AGENTS.md, Cargo workspace, uv project, stub gateway with /healthz and /metrics, compose (Prometheus, Grafana), CI with pinned SHAs, results schema, BENCHMARKS.md skeleton, ADR 0001 and 0002. Done when: CI green on every job; Mac verify commands pass.

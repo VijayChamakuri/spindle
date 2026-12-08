@@ -4,12 +4,17 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M6 (prefix caching, chunked prefill, and recompute preemption).** The Rust
-gateway shares full KV prefix blocks, spends the step budget on decodes first,
-and rebuilds preempted sequences under KV pressure. The Mac goldens (512- and
-16-token chunks) and c16 throughput checks passed. The pinned Qwen FP32 chunk
-logit check missed its tolerance.
-[Mac benchmarks](BENCHMARKS.md#m6-mac-mac-cpu-apple-m2-float32) · [ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md)
+**M7 (speculative decoding, int8/int4 weights, JSON-schema constrained decoding).**
+All M7 stop-rule checks passed on Mac CPU: all-off and `ngram` goldens matched
+20/20 prompts (861 tokens), and constrained decoding validated 480/480 outputs
+across 24 schemas and 20 golden prompts. `ngram` reached 1.222x at c8 (0.962x
+at c1, 29.8% acceptance); `int8`/`int4` reduced resident weights from 1884.6
+MiB to 862.0 / 700.9 MiB; constrained decoding ran at 0.975x unconstrained at
+c1.
+[Mac M7 benchmarks](BENCHMARKS.md#m7-mac-mac-cpu-apple-m2-float32) · [ADR 0009](docs/adr/0009-m7-speculative-quant-constrained.md)
+
+M6 added prefix caching, chunked prefill, and recompute preemption.
+[Mac M6 benchmarks](BENCHMARKS.md#m6-mac-mac-cpu-apple-m2-float32) · [ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md)
 
 M5 added Triton paged decode and CUDA graphs for CUDA.
 [A6000 benchmarks](BENCHMARKS.md#m5-gpu-nvidia-rtx-a6000)
