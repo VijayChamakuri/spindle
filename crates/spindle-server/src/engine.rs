@@ -17,7 +17,9 @@ use uuid::Uuid;
 
 use crate::config::Config;
 use crate::metrics::Metrics;
-use crate::worker::{ExtendEntry, Prepared, StepOutput, Worker, WorkerStep, WorkerToken};
+use crate::worker::{
+    ExtendEntry, PrepareError, Prepared, StepOutput, Worker, WorkerStep, WorkerToken,
+};
 
 type EventReceiver = mpsc::UnboundedReceiver<Event>;
 const MAX_STEP_SAMPLES: usize = 4096;
@@ -28,16 +30,30 @@ pub(crate) enum Event {
     Failed,
 }
 
+pub(crate) enum SubmitError {
+    Scheduler(SchedulerError),
+    ModelNotFound(String),
+}
+
 enum Command {
     Submit(Box<Submission>),
     Cancel(RequestId),
+    RegisterAdapter {
+        name: String,
+        reply: oneshot::Sender<bool>,
+    },
+    UnloadAdapter {
+        name: String,
+        reply: oneshot::Sender<Result<Value, PrepareError>>,
+    },
+    ListAdapters(oneshot::Sender<Vec<String>>),
     Shutdown,
 }
 
 struct Submission {
     request: Request,
     caller: Caller,
-    accepted: oneshot::Sender<Result<(), SchedulerError>>,
+    accepted: oneshot::Sender<Result<(), SubmitError>>,
 }
 
 struct Caller {
@@ -45,6 +61,14 @@ struct Caller {
     enqueued: Option<Instant>,
     stop: Vec<String>,
     json_schema: Option<Value>,
+    tool_schemas: Option<Vec<Value>>,
+    adapter: Option<String>,
+}
+
+struct AdapterState {
+    ns: u64,
+    draining: bool,
+    waiters: Vec<oneshot::Sender<Result<Value, PrepareError>>>,
 }
 
 #[derive(Clone)]
@@ -84,6 +108,7 @@ impl Engine {
     pub fn start(
         config: &Config,
         speculative_k: usize,
+        initial_adapters: Vec<String>,
         metrics: Metrics,
         samples: Option<Samples>,
     ) -> Result<(Self, JoinHandle<()>), Box<dyn std::error::Error>> {
@@ -103,12 +128,27 @@ impl Engine {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
+        let mut adapters = HashMap::new();
+        let mut next_ns = 1u64;
+        for name in initial_adapters {
+            adapters.insert(
+                name,
+                AdapterState {
+                    ns: next_ns,
+                    draining: false,
+                    waiters: Vec::new(),
+                },
+            );
+            next_ns += 1;
+        }
         let owner = Owner {
             scheduler,
             worker,
             session: Uuid::new_v4(),
             callers: HashMap::new(),
             drops: Vec::new(),
+            adapters,
+            next_ns,
             metrics,
             samples,
         };
@@ -129,7 +169,7 @@ impl Engine {
         prepared: Prepared,
     ) -> (
         Ticket,
-        oneshot::Receiver<Result<(), SchedulerError>>,
+        oneshot::Receiver<Result<(), SubmitError>>,
         EventReceiver,
     ) {
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
@@ -146,6 +186,8 @@ impl Engine {
                 enqueued: Some(Instant::now()),
                 stop: prepared.stop,
                 json_schema: prepared.json_schema,
+                tool_schemas: prepared.tool_schemas,
+                adapter: prepared.adapter,
             },
             accepted,
         };
@@ -155,6 +197,30 @@ impl Engine {
             commands: self.commands.clone(),
         };
         (ticket, confirmation, incoming)
+    }
+
+    pub async fn register_adapter(&self, name: String) -> Result<bool, ()> {
+        let (reply, rx) = oneshot::channel();
+        self.commands
+            .send(Command::RegisterAdapter { name, reply })
+            .map_err(|_| ())?;
+        rx.await.map_err(|_| ())
+    }
+
+    pub async fn unload_adapter(&self, name: String) -> Result<Value, PrepareError> {
+        let (reply, rx) = oneshot::channel();
+        self.commands
+            .send(Command::UnloadAdapter { name, reply })
+            .map_err(|_| PrepareError::Unavailable)?;
+        rx.await.map_err(|_| PrepareError::Unavailable)?
+    }
+
+    pub async fn list_adapters(&self) -> Vec<String> {
+        let (reply, rx) = oneshot::channel();
+        if self.commands.send(Command::ListAdapters(reply)).is_err() {
+            return Vec::new();
+        }
+        rx.await.unwrap_or_default()
     }
 
     pub fn shutdown(&self) {
@@ -168,6 +234,8 @@ struct Owner {
     session: Uuid,
     callers: HashMap<RequestId, Caller>,
     drops: Vec<RequestId>,
+    adapters: HashMap<String, AdapterState>,
+    next_ns: u64,
     metrics: Metrics,
     samples: Option<Samples>,
 }
@@ -177,15 +245,18 @@ impl Owner {
         'running: loop {
             if !self.scheduler.has_work() {
                 self.flush_drops().await;
+                self.finish_draining_adapters().await;
                 match incoming.recv().await {
-                    Some(command) if !matches!(command, Command::Shutdown) => self.apply(command),
+                    Some(command) if !matches!(command, Command::Shutdown) => {
+                        self.apply(command).await
+                    }
                     _ => break,
                 }
             }
             for _ in 0..incoming.len() {
                 match incoming.try_recv() {
                     Ok(Command::Shutdown) => break 'running,
-                    Ok(command) => self.apply(command),
+                    Ok(command) => self.apply(command).await,
                     Err(_) => break,
                 }
             }
@@ -195,13 +266,14 @@ impl Owner {
                 self.session = Uuid::new_v4();
                 self.drops.clear();
             }
+            self.finish_draining_adapters().await;
         }
         incoming.close();
         self.fail_all();
         self.flush_drops().await;
     }
 
-    fn apply(&mut self, command: Command) {
+    async fn apply(&mut self, command: Command) {
         match command {
             Command::Submit(submission) => {
                 let Submission {
@@ -212,8 +284,21 @@ impl Owner {
                 if caller.events.is_closed() || accepted.is_closed() {
                     return;
                 }
+                let ns = match &caller.adapter {
+                    None => 0,
+                    Some(name) => match self.adapters.get(name) {
+                        Some(state) if !state.draining => state.ns,
+                        _ => {
+                            let _ = accepted.send(Err(SubmitError::ModelNotFound(name.clone())));
+                            return;
+                        }
+                    },
+                };
                 let id = request.id;
-                let result = self.scheduler.submit(request);
+                let result = self
+                    .scheduler
+                    .submit_namespaced(request, ns)
+                    .map_err(SubmitError::Scheduler);
                 if result.is_ok() {
                     self.callers.insert(id, caller);
                 }
@@ -222,9 +307,76 @@ impl Owner {
                 }
             }
             Command::Cancel(id) => self.cancel(id),
+            Command::RegisterAdapter { name, reply } => {
+                let ok = if self.adapters.contains_key(&name) {
+                    false
+                } else {
+                    let ns = self.next_ns;
+                    self.next_ns += 1;
+                    self.adapters.insert(
+                        name,
+                        AdapterState {
+                            ns,
+                            draining: false,
+                            waiters: Vec::new(),
+                        },
+                    );
+                    true
+                };
+                let _ = reply.send(ok);
+            }
+            Command::UnloadAdapter { name, reply } => {
+                if let Some(state) = self.adapters.get_mut(&name) {
+                    state.draining = true;
+                    state.waiters.push(reply);
+                    self.finish_draining_adapters().await;
+                } else {
+                    let body = serde_json::json!({"error": {"message": format!("adapter '{name}' is not loaded"), "type": "invalid_request_error", "param": "name", "code": null}});
+                    let _ = reply.send(Err(PrepareError::Rejected(
+                        reqwest::StatusCode::NOT_FOUND,
+                        body,
+                    )));
+                }
+            }
+            Command::ListAdapters(reply) => {
+                let mut names: Vec<_> = self
+                    .adapters
+                    .iter()
+                    .filter(|(_, st)| !st.draining)
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                names.sort();
+                let _ = reply.send(names);
+            }
             Command::Shutdown => unreachable!("the command loop handles shutdown"),
         }
         self.observe_state();
+    }
+
+    async fn finish_draining_adapters(&mut self) {
+        let ready: Vec<String> = self
+            .adapters
+            .iter()
+            .filter(|(name, st)| {
+                st.draining
+                    && !self
+                        .callers
+                        .values()
+                        .any(|c| c.adapter.as_deref() == Some(name.as_str()))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in ready {
+            let state = self.adapters.remove(&name).unwrap();
+            let result = self.worker.unload_adapter(&name).await;
+            for waiter in state.waiters {
+                let _ = waiter.send(match &result {
+                    Ok(v) => Ok(v.clone()),
+                    Err(PrepareError::Rejected(s, b)) => Err(PrepareError::Rejected(*s, b.clone())),
+                    Err(PrepareError::Unavailable) => Err(PrepareError::Unavailable),
+                });
+            }
+        }
     }
 
     fn cancel(&mut self, id: RequestId) {
@@ -263,15 +415,21 @@ impl Owner {
                 if let Some(enqueued) = caller.enqueued.take() {
                     self.metrics.queue.observe(enqueued.elapsed().as_secs_f64());
                 }
-                let (stop, json_schema) = if entry.sample {
-                    (std::mem::take(&mut caller.stop), caller.json_schema.take())
+                let (stop, json_schema, tool_schemas) = if entry.sample {
+                    (
+                        std::mem::take(&mut caller.stop),
+                        caller.json_schema.take(),
+                        caller.tool_schemas.take(),
+                    )
                 } else {
-                    (Vec::new(), None)
+                    (Vec::new(), None, None)
                 };
                 ExtendEntry {
                     input: entry,
                     stop,
                     json_schema,
+                    tool_schemas,
+                    adapter: caller.adapter.clone(),
                 }
             })
             .collect();
