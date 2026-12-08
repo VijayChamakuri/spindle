@@ -301,7 +301,7 @@ Commands from the repository root and their output files.
 
 ## M7 Mac (Mac CPU, Apple M2, float32)
 
-**Stop rule passed.** Measured back to back on `spindle-rust` at `18ec1b9` with 1 warmup and 3 measured runs per mode (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Speculative `ngram` matched 20/20 prompts (861 tokens). Constrained decoding validated 480/480 outputs across 24 committed schemas and 20 golden prompts.
+**Stop rule passed.** M7 ran on Gemini 4 Neon. Measured back to back on `spindle-rust` at `18ec1b9` with 1 warmup and 3 measured runs per mode (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Speculative `ngram` matched 20/20 prompts (861 tokens). Constrained decoding validated 480/480 outputs across 24 committed schemas and 20 golden prompts.
 
 ### Speculative decoding (`off` vs `ngram`, K=4)
 
@@ -312,11 +312,13 @@ Commands from the repository root and their output files.
 
 ### Weight-only quantization (`fp32` vs `int8` vs `int4` group 128)
 
-| Weights | Resident weight memory | Golden vs fp32 | c1 (tokens/s) | c8 (tokens/s) |
-| --- | --- | --- | --- | --- |
-| fp32 | 1884.6 MiB (1,976,131,072 B) | 20/20 (100.00%) | 20.96 (18.83 / 21.25) | 47.85 (46.38 / 48.16) |
-| int8 | 862.0 MiB (903,867,904 B) | 12/20 (75.87%) | 15.79 (15.71 / 16.03) (0.753x) | 47.50 (47.46 / 47.88) (0.993x) |
-| int4 | 700.9 MiB (734,920,192 B) | 4/20 (17.72%) | 6.57 (6.53 / 6.58) (0.313x) | 25.99 (25.74 / 27.05) (0.543x) |
+Golden token match rate is position by position, so one early divergence counts every later token as a miss. Median first divergence is the 0-based token index among diverging prompts (min / max), computed from the committed M7 samples.
+
+| Weights | Resident weight memory | Golden vs fp32 | Median first divergence | c1 (tokens/s) | c8 (tokens/s) |
+| --- | --- | --- | --- | --- | --- |
+| fp32 | 1884.6 MiB (1,976,131,072 B) | 20/20 (100.00%) | — | 20.96 (18.83 / 21.25) | 47.85 (46.38 / 48.16) |
+| int8 | 862.0 MiB (903,867,904 B) | 12/20 (75.87%) | 29.0 (3 / 52) | 15.79 (15.71 / 16.03) (0.753x) | 47.50 (47.46 / 47.88) (0.993x) |
+| int4 | 700.9 MiB (734,920,192 B) | 4/20 (17.72%) | 2.5 (0 / 10) | 6.57 (6.53 / 6.58) (0.313x) | 25.99 (25.74 / 27.05) (0.543x) |
 
 ### JSON-schema constrained decoding (`c1`)
 
