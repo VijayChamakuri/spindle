@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::Value;
 use spindle_core::allocator::{BlockAllocator, RequestId};
 use spindle_core::scheduler::{
     Decode, FinishReason, Request, Scheduler, SchedulerError, StepStats,
@@ -43,6 +44,7 @@ struct Caller {
     events: mpsc::UnboundedSender<Event>,
     enqueued: Option<Instant>,
     stop: Vec<String>,
+    json_schema: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -81,6 +83,7 @@ pub(crate) type Samples = Arc<Mutex<VecDeque<StepSample>>>;
 impl Engine {
     pub fn start(
         config: &Config,
+        speculative_k: usize,
         metrics: Metrics,
         samples: Option<Samples>,
     ) -> Result<(Self, JoinHandle<()>), Box<dyn std::error::Error>> {
@@ -92,7 +95,8 @@ impl Engine {
             config.max_queue,
             config.prefix_cache,
             config.prefill_chunk,
-        )?;
+        )?
+        .with_speculative(speculative_k);
         metrics.kv_total.set(config.kv_num_blocks as i64);
         metrics.kv_free.set(config.kv_num_blocks as i64);
         let worker = Worker::new(config.worker_url.clone())?;
@@ -141,6 +145,7 @@ impl Engine {
                 events,
                 enqueued: Some(Instant::now()),
                 stop: prepared.stop,
+                json_schema: prepared.json_schema,
             },
             accepted,
         };
@@ -258,12 +263,16 @@ impl Owner {
                 if let Some(enqueued) = caller.enqueued.take() {
                     self.metrics.queue.observe(enqueued.elapsed().as_secs_f64());
                 }
-                let stop = if entry.sample {
-                    std::mem::take(&mut caller.stop)
+                let (stop, json_schema) = if entry.sample {
+                    (std::mem::take(&mut caller.stop), caller.json_schema.take())
                 } else {
-                    Vec::new()
+                    (Vec::new(), None)
                 };
-                ExtendEntry { input: entry, stop }
+                ExtendEntry {
+                    input: entry,
+                    stop,
+                    json_schema,
+                }
             })
             .collect();
         self.observe_state();
@@ -314,22 +323,32 @@ impl Owner {
         output: StepOutput,
         finished: &mut Vec<(RequestId, FinishReason)>,
     ) -> Result<Duration, ()> {
-        if !expected_ids.eq(output.tokens.iter().map(|token| token.id)) {
-            return Err(());
-        }
-        self.metrics.tokens.inc_by(output.tokens.len() as u64);
+        self.metrics.spec_drafted.inc_by(output.spec_drafted);
+        self.metrics.spec_accepted.inc_by(output.spec_accepted);
         let mut scheduler_time = Duration::ZERO;
-        for token in output.tokens {
+        let mut cursor = output.tokens.into_iter().peekable();
+        for id in expected_ids {
+            let mut group = Vec::new();
+            while let Some(token) = cursor.next_if(|token| token.id == id) {
+                group.push(token);
+            }
+            if group.is_empty() {
+                return Err(());
+            }
             let started = Instant::now();
-            let id = token.id;
-            if let Some(reason) = self
-                .scheduler
-                .accept(id, token.token, token.eos || token.stop)
-            {
+            let ids: Vec<_> = group.iter().map(|token| token.token).collect();
+            let stop = group.last().is_some_and(|token| token.eos || token.stop);
+            if let Some(reason) = self.scheduler.accept_many(id, &ids, stop) {
                 finished.push((id, reason));
             }
             scheduler_time += started.elapsed();
-            let _ = self.callers[&id].events.send(Event::Token(token));
+            self.metrics.tokens.inc_by(group.len() as u64);
+            for token in group {
+                let _ = self.callers[&id].events.send(Event::Token(token));
+            }
+        }
+        if cursor.peek().is_some() {
+            return Err(());
         }
         Ok(scheduler_time)
     }

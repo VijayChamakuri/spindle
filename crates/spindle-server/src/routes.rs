@@ -52,11 +52,22 @@ impl AppState {
                     .into(),
             );
         }
+        if let Some(expected) = &config.speculative {
+            if !health.speculative.is_empty() && health.speculative != *expected {
+                return Err("worker and gateway must agree on SPINDLE_SPECULATIVE".into());
+            }
+        }
+        let speculative_k = if matches!(health.speculative.as_str(), "ngram" | "draft") {
+            4
+        } else {
+            0
+        };
         let metrics = Metrics::new();
         let samples = config
             .capture_steps
             .then(|| Arc::new(Mutex::new(Default::default())));
-        let (engine, thread) = Engine::start(config, metrics.clone(), samples.clone())?;
+        let (engine, thread) =
+            Engine::start(config, speculative_k, metrics.clone(), samples.clone())?;
         Ok((
             Self {
                 metrics,
@@ -109,6 +120,9 @@ async fn healthz(State(state): State<AppState>) -> impl IntoResponse {
         body["kv_block_size"] = json!(health.block_size);
         body["kv_num_blocks"] = json!(health.num_blocks);
         body["max_batch_size"] = json!(state.max_batch);
+        body["weights"] = json!(health.weights);
+        body["weight_bytes"] = json!(health.weight_bytes);
+        body["speculative"] = json!(health.speculative);
     }
     Json(body)
 }

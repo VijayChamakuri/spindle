@@ -304,4 +304,101 @@ proptest! {
         assert_eq!(raw.stats().blocks_in_use, 0);
         raw.check_invariants();
     }
+
+    #[test]
+    fn speculative_variable_advance_block_accounting(
+        ops in prop::collection::vec((0u8..4, 0u64..18, 1usize..40, 1usize..48, any::<u8>()), 1..160),
+        accept_rolls in prop::collection::vec(0usize..16, 1..64),
+    ) {
+        let mut scheduler = Scheduler::new(BlockAllocator::new(14, 16, 24).unwrap(), 6, 8, true, 32)
+            .unwrap()
+            .with_speculative(4);
+        let mut limits = HashMap::<u64, (usize, usize)>::new();
+        let mut outputs = HashMap::<u64, Vec<u32>>::new();
+        let mut expected = HashMap::<u64, Vec<u32>>::new();
+        let mut roll_idx = 0usize;
+
+        let mut run_step = |scheduler: &mut Scheduler,
+                            limits: &mut HashMap<u64, (usize, usize)>,
+                            outputs: &mut HashMap<u64, Vec<u32>>| {
+            let (decode, extend) = scheduler.plan();
+            for entry in decode {
+                let max_advance = 1 + entry.max_draft;
+                let count = 1 + (accept_rolls[roll_idx % accept_rolls.len()] % max_advance);
+                roll_idx += 1;
+                let mut batch = Vec::with_capacity(count);
+                let mut cur = entry.token;
+                let mut stop = false;
+                for _ in 0..count {
+                    cur = next(cur);
+                    batch.push(cur);
+                    if cur == 0 {
+                        stop = true;
+                        break;
+                    }
+                }
+                outputs.entry(entry.id).or_default().extend_from_slice(&batch);
+                scheduler.accept_many(entry.id, &batch, stop);
+            }
+            for entry in extend {
+                if entry.sample {
+                    let token = next(*entry.tokens.last().unwrap());
+                    outputs.entry(entry.id).or_default().push(token);
+                    scheduler.accept(entry.id, token, token == 0);
+                }
+            }
+            assert_pool(scheduler);
+            scheduler.finish_step();
+            assert_pool(scheduler);
+            limits.retain(|id, _| {
+                scheduler
+                    .running_ids()
+                    .chain(scheduler.waiting_ids())
+                    .any(|r| r == *id)
+            });
+        };
+
+        for (op, id, prompt, max_new, last) in ops {
+            match op {
+                0 => {
+                    if scheduler.submit(request(id, prompt, last.into(), max_new)).is_ok() {
+                        limits.insert(id, (prompt, max_new));
+                        outputs.insert(id, Vec::new());
+                        let mut exp = Vec::new();
+                        let mut cur = u32::from(last);
+                        for _ in 0..max_new {
+                            cur = next(cur);
+                            exp.push(cur);
+                            if cur == 0 {
+                                break;
+                            }
+                        }
+                        expected.insert(id, exp);
+                    }
+                }
+                1 => {
+                    let removed = limits.remove(&id).is_some();
+                    assert_eq!(scheduler.cancel(id), removed);
+                    if removed {
+                        outputs.remove(&id);
+                        expected.remove(&id);
+                    }
+                }
+                _ => run_step(&mut scheduler, &mut limits, &mut outputs),
+            }
+            assert_pool(&scheduler);
+        }
+        for _ in 0..(18 * 48) {
+            if !scheduler.has_work() {
+                break;
+            }
+            run_step(&mut scheduler, &mut limits, &mut outputs);
+        }
+        assert!(!scheduler.has_work());
+        assert!(limits.is_empty());
+        assert_eq!(scheduler.allocator().stats().blocks_in_use, 0);
+        for (id, exp) in expected {
+            assert_eq!(outputs[&id], exp);
+        }
+    }
 }
