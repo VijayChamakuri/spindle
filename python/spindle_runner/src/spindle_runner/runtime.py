@@ -82,7 +82,7 @@ def load_local_model(cfg: RunnerConfig) -> tuple[Qwen2Model, frozenset[int], Tok
 
     log.info("loading checkpoint model=%s revision=%s", cfg.model_id, cfg.model_revision)
     path = download_checkpoint(cfg.model_id, cfg.model_revision)
-    model = load_model(path, dtype=dtype, device=cfg.device)
+    model = load_model(path, dtype=dtype, device=cfg.device, weights=cfg.weights)
     eos = load_eos_token_ids(path)
     return model, eos, HFTokenizer(path)
 
