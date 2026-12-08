@@ -33,6 +33,8 @@ class Tokenizer(Protocol):
         """An incremental decoder when the tokenizer uses byte-level UTF-8."""
         ...
 
+    def vocab_pieces(self) -> list[str | None]: ...
+
 
 class Utf8TokenDecoder:
     """Decode the token byte stream, retaining only an incomplete UTF-8 character."""
@@ -77,6 +79,9 @@ class FakeTokenizer:
     def incremental_decoder(self) -> Utf8TokenDecoder:
         return Utf8TokenDecoder(lambda token: bytes((token % 256,)))
 
+    def vocab_pieces(self) -> list[str | None]:
+        return [chr(i) if i < 128 else None for i in range(256)]
+
 
 class HFTokenizer:
     """The checkpoint's tokenizer and chat template, loaded from a local snapshot."""
@@ -112,6 +117,21 @@ class HFTokenizer:
         if self._byte_level:
             return Utf8TokenDecoder(self._token_bytes)
         return None
+
+    def vocab_pieces(self) -> list[str | None]:
+        size = len(self._tok)
+        pieces: list[str | None] = [None] * size
+        for tid in range(size):
+            if tid in self._special_ids:
+                continue
+            raw = self._token_bytes(tid)
+            if not raw:
+                continue
+            try:
+                pieces[tid] = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+        return pieces
 
     def _token_bytes(self, token_id: int) -> bytes:
         if token_id in self._special_ids:

@@ -1,0 +1,269 @@
+[
+  {
+    "id": "flat-kv",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "answer": {"type": "string"},
+        "confidence": {"type": "integer"}
+      },
+      "required": ["answer", "confidence"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "person",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "age": {"type": "integer"},
+        "active": {"type": "boolean"}
+      },
+      "required": ["name", "age", "active"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "measurement",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "metric": {"type": "string"},
+        "value": {"type": "number"},
+        "unit": {"type": "string", "enum": ["ms", "s", "mb", "gb"]}
+      },
+      "required": ["metric", "value", "unit"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "sentiment",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "enum": ["positive", "neutral", "negative"]},
+        "score": {"type": "number"}
+      },
+      "required": ["label", "score"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "yes-no",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "answer": {"type": "boolean"},
+        "reason": {"type": "string"}
+      },
+      "required": ["answer", "reason"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "tags",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "tags": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["tags"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "scores",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "scores": {"type": "array", "items": {"type": "integer"}}
+      },
+      "required": ["scores"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "coords",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "points": {"type": "array", "items": {"type": "number"}}
+      },
+      "required": ["points"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "flags",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "flags": {"type": "array", "items": {"type": "boolean"}}
+      },
+      "required": ["flags"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "grades",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "grades": {"type": "array", "items": {"type": "string", "enum": ["A", "B", "C", "D", "F"]}}
+      },
+      "required": ["grades"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "nested-book",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "meta": {
+          "type": "object",
+          "properties": {
+            "year": {"type": "integer"},
+            "fiction": {"type": "boolean"}
+          },
+          "required": ["year", "fiction"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["title", "meta"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "nested-items",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer"},
+              "name": {"type": "string"}
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["items"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "deep-nested",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "object",
+          "properties": {
+            "b": {
+              "type": "object",
+              "properties": {
+                "n": {"type": "integer"},
+                "ok": {"type": "boolean"}
+              },
+              "required": ["n", "ok"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["a"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "root-string",
+    "schema": {"type": "string"}
+  },
+  {
+    "id": "root-integer",
+    "schema": {"type": "integer"}
+  },
+  {
+    "id": "root-number",
+    "schema": {"type": "number"}
+  },
+  {
+    "id": "root-boolean",
+    "schema": {"type": "boolean"}
+  },
+  {
+    "id": "root-enum-str",
+    "schema": {"type": "string", "enum": ["red", "green", "blue"]}
+  },
+  {
+    "id": "root-enum-int",
+    "schema": {"type": "integer", "enum": [1, 2, 3, 5, 8]}
+  },
+  {
+    "id": "root-array-str",
+    "schema": {"type": "array", "items": {"type": "string"}}
+  },
+  {
+    "id": "root-array-obj",
+    "schema": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "k": {"type": "string"},
+          "v": {"type": "integer"}
+        },
+        "required": ["k", "v"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "id": "empty-object",
+    "schema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "mixed-enum",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "status": {"type": "integer", "enum": [200, 404, 500]},
+        "ok": {"type": "boolean"},
+        "msg": {"type": "string"}
+      },
+      "required": ["status", "ok", "msg"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "matrix-2d",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {"type": "integer"}
+          }
+        }
+      },
+      "required": ["rows"],
+      "additionalProperties": false
+    }
+  }
+]

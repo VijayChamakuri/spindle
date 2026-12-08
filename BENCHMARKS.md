@@ -279,22 +279,59 @@ Request hit rate counts first admissions that reused at least one full block; to
 
 ### Throughput trace
 
-Both all-on and chunk-off use prefix caching and preemption. [Trace JSONL](bench/prompts/throughput_v1.jsonl)
+Both all-on and chunk-off use prefix caching and preemption. The `all-off` rows come from the first session (`12f6ac6`) and the `all-on` and `chunk-off` rows come from the rerun (`9feebb8`); only the same-session 1.108x ratio from `12f6ac6` is comparable. [Trace JSONL](bench/prompts/throughput_v1.jsonl)
 
-| Concurrency | Mode | Request hit rate | Token hit rate | Output tokens/s | ITL p99 (ms) |
-| --- | --- | --- | --- | --- | --- |
-| 1 | all-on | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 21.23 (20.98 / 21.23) | 54.00 (52.60 / 60.49) |
-| 1 | chunk-off | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 21.27 (21.24 / 21.40) | 55.64 (52.03 / 57.24) |
-| 1 | all-off | — | — | 18.44 (17.31 / 19.50) | 117.42 (107.94 / 190.78) |
-| 8 | all-on | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 46.53 (44.37 / 48.78) | 378.24 (284.37 / 409.09) |
-| 8 | chunk-off | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 49.43 (49.09 / 50.95) | 250.50 (237.38 / 266.28) |
-| 8 | all-off | — | — | 37.32 (37.13 / 45.69) | 649.45 (467.24 / 876.95) |
-| 16 | all-on | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 82.76 (80.95 / 83.30) | 328.29 (326.31 / 339.08) |
-| 16 | chunk-off | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 81.01 (78.18 / 82.54) | 343.44 (327.57 / 347.24) |
-| 16 | all-off | — | — | 68.77 (63.62 / 69.60) | 626.47 (426.70 / 645.34) |
+| Concurrency | Mode | Session | Request hit rate | Token hit rate | Output tokens/s | ITL p99 (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | all-on | `9feebb8` | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 21.23 (20.98 / 21.23) | 54.00 (52.60 / 60.49) |
+| 1 | chunk-off | `9feebb8` | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 21.27 (21.24 / 21.40) | 55.64 (52.03 / 57.24) |
+| 1 | all-off | `12f6ac6` | — | — | 18.44 (17.31 / 19.50) | 117.42 (107.94 / 190.78) |
+| 8 | all-on | `9feebb8` | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 46.53 (44.37 / 48.78) | 378.24 (284.37 / 409.09) |
+| 8 | chunk-off | `9feebb8` | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 49.43 (49.09 / 50.95) | 250.50 (237.38 / 266.28) |
+| 8 | all-off | `12f6ac6` | — | — | 37.32 (37.13 / 45.69) | 649.45 (467.24 / 876.95) |
+| 16 | all-on | `9feebb8` | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 82.76 (80.95 / 83.30) | 328.29 (326.31 / 339.08) |
+| 16 | chunk-off | `9feebb8` | 100.0% (100.0% / 100.0%) | 85.7% (85.7% / 85.7%) | 81.01 (78.18 / 82.54) | 343.44 (327.57 / 347.24) |
+| 16 | all-off | `12f6ac6` | — | — | 68.77 (63.62 / 69.60) | 626.47 (426.70 / 645.34) |
 
 Commands from the repository root and their output files.
 
 - [correctness](results/m6/correctness.json) · `uv run --project python/spindle_runner python bench/m6.py` · [raw samples](results/m6/correctness-samples.json)
 - [prefix-cache](results/m6/prefix-cache.json) · `uv run --project python/spindle_runner python bench/m6.py --refresh` · [raw samples](results/m6/prefix-cache-samples.json)
 - [chunked-prefill](results/m6/chunked-prefill.json) · `uv run --project python/spindle_runner python bench/m6.py --refresh` · [raw samples](results/m6/chunked-prefill-samples.json)
+
+## M7 Mac (Mac CPU, Apple M2, float32)
+
+**Stop rule passed.** Measured back to back on `spindle-rust` at `18ec1b9` with 1 warmup and 3 measured runs per mode (64-token cap). Golden with everything off matched 20/20 prompts (861 tokens). Speculative `ngram` matched 20/20 prompts (861 tokens). Constrained decoding validated 480/480 outputs across 24 committed schemas and 20 golden prompts.
+
+### Speculative decoding (`off` vs `ngram`, K=4)
+
+| Concurrency | Off (tokens/s) | N-gram (tokens/s) | Speedup | Acceptance rate | Off ITL p99 (ms) | N-gram ITL p99 (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 20.06 (19.66 / 20.17) | 19.30 (17.17 / 20.49) | 0.962x (0.856 / 1.021) **Loss** | 29.8% (29.8% / 29.8%) | 81.82 (77.85 / 86.90) | 130.25 (118.23 / 288.86) |
+| 8 | 42.14 (42.08 / 47.00) | 51.50 (49.75 / 52.31) | 1.222x (1.181 / 1.241) | 29.8% (29.8% / 29.8%) | 446.55 (439.52 / 528.75) | 260.99 (248.64 / 319.99) |
+
+### Weight-only quantization (`fp32` vs `int8` vs `int4` group 128)
+
+| Weights | Resident weight memory | Golden vs fp32 | c1 (tokens/s) | c8 (tokens/s) |
+| --- | --- | --- | --- | --- |
+| fp32 | 1884.6 MiB (1,976,131,072 B) | 20/20 (100.00%) | 20.96 (18.83 / 21.25) | 47.85 (46.38 / 48.16) |
+| int8 | 862.0 MiB (903,867,904 B) | 12/20 (75.87%) | 15.79 (15.71 / 16.03) (0.753x) | 47.50 (47.46 / 47.88) (0.993x) |
+| int4 | 700.9 MiB (734,920,192 B) | 4/20 (17.72%) | 6.57 (6.53 / 6.58) (0.313x) | 25.99 (25.74 / 27.05) (0.543x) |
+
+### JSON-schema constrained decoding (`c1`)
+
+| Concurrency | Unconstrained (tokens/s) | Constrained (tokens/s) | Constrained / unconstrained | Schema validation |
+| --- | --- | --- | --- | --- |
+| 1 | 20.68 (20.33 / 20.96) | 20.16 (19.97 / 20.26) | 0.975x (0.966 / 0.980) | 480/480 (100%) |
+
+| Suite | Swap before | Swap after |
+| --- | --- | --- |
+| speculative | 2908.06M | 2805.44M |
+| quantization | 2797.44M | 2423.88M |
+| constrained | 2423.88M | 2785.69M |
+
+Commands from the repository root and their output files.
+
+- [speculative](results/m7/speculative.json) · `uv run --project python/spindle_runner python bench/m7.py` · [raw samples](results/m7/speculative-samples.json)
+- [quantization](results/m7/quantization.json) · `uv run --project python/spindle_runner python bench/m7.py` · [raw samples](results/m7/quantization-samples.json)
+- [constrained](results/m7/constrained.json) · `uv run --project python/spindle_runner python bench/m7.py` · [raw samples](results/m7/constrained-samples.json)

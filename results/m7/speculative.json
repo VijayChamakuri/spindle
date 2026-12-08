@@ -1,0 +1,469 @@
+{
+  "schema_version": 1,
+  "benchmark": "m7_speculative",
+  "engine": "spindle-rust",
+  "command": "uv run --project python/spindle_runner python bench/m7.py",
+  "git_sha": "18ec1b9b61e5e6c4e9960ae7478a7ae048e0322c",
+  "git_dirty": false,
+  "started_at": "2026-12-08T03:52:56Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    },
+    "httpx": "0.29.0",
+    "uvicorn": "0.56.0"
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "dtype": "float32",
+  "weight_format": "fp32",
+  "speculative_mode": "off_vs_ngram",
+  "trace": "bench/prompts/throughput_v1.jsonl",
+  "golden_trace": "bench/prompts/golden_v1.jsonl",
+  "concurrency": [
+    1,
+    8
+  ],
+  "warmup_rounds": 1,
+  "runs": 3,
+  "swap_before": {
+    "page_size_bytes": 16384,
+    "pages_free": 17465,
+    "pageouts": 9002943,
+    "swapusage": "total = 4096.00M  used = 2908.06M  free = 1187.94M  (encrypted)"
+  },
+  "swap_after": {
+    "page_size_bytes": 16384,
+    "pages_free": 165168,
+    "pageouts": 9003619,
+    "swapusage": "total = 4096.00M  used = 2805.44M  free = 1290.56M  (encrypted)"
+  },
+  "settings": {
+    "max_new_tokens": 64,
+    "max_batch_size": 16,
+    "kv_block_size": 16,
+    "kv_num_blocks": 1024,
+    "speculative_k": 4,
+    "modes": [
+      "off",
+      "ngram"
+    ],
+    "server_env": {
+      "HF_HUB_OFFLINE": "1",
+      "TRANSFORMERS_OFFLINE": "1",
+      "SPINDLE_PROVIDERS": "local",
+      "SPINDLE_MODEL_ID": "Qwen/Qwen2.5-0.5B-Instruct",
+      "SPINDLE_MODEL_REVISION": "7ae557604adf67be50417f59c2c2f167def9a775",
+      "SPINDLE_DEVICE": "cpu",
+      "SPINDLE_DTYPE": "float32",
+      "SPINDLE_ATTENTION": "torch",
+      "SPINDLE_CUDA_GRAPHS": "0",
+      "SPINDLE_MAX_BATCH_SIZE": "16",
+      "SPINDLE_MAX_NEW_TOKENS": "64",
+      "SPINDLE_KV_BLOCK_SIZE": "16",
+      "SPINDLE_KV_NUM_BLOCKS": "1024",
+      "SPINDLE_PREFIX_CACHE": "1",
+      "SPINDLE_PREFILL_CHUNK": "512"
+    }
+  },
+  "checks": {
+    "golden_off_pass": true,
+    "golden_ngram_pass": true,
+    "published": true
+  },
+  "metrics": {
+    "off_throughput_c1": {
+      "value": 20.06143242010796,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 19.660285996593345,
+        "median": 20.06143242010796,
+        "max": 20.167444483502393
+      },
+      "samples": [
+        20.06143242010796,
+        20.167444483502393,
+        19.660285996593345
+      ]
+    },
+    "off_ttft_p50_c1": {
+      "value": 100.09004146559164,
+      "unit": "ms",
+      "spread": {
+        "min": 99.27275049267337,
+        "median": 100.09004146559164,
+        "max": 105.2609370672144
+      },
+      "samples": [
+        99.27275049267337,
+        100.09004146559164,
+        105.2609370672144
+      ]
+    },
+    "off_ttft_p99_c1": {
+      "value": 124.92276731063612,
+      "unit": "ms",
+      "spread": {
+        "min": 118.46209720475599,
+        "median": 124.92276731063612,
+        "max": 143.88371693901723
+      },
+      "samples": [
+        118.46209720475599,
+        143.88371693901723,
+        124.92276731063612
+      ]
+    },
+    "off_inter_token_latency_p50_c1": {
+      "value": 46.28739599138498,
+      "unit": "ms",
+      "spread": {
+        "min": 46.25387501437217,
+        "median": 46.28739599138498,
+        "max": 46.781499520875514
+      },
+      "samples": [
+        46.28739599138498,
+        46.25387501437217,
+        46.781499520875514
+      ]
+    },
+    "off_inter_token_latency_p99_c1": {
+      "value": 81.82318924809793,
+      "unit": "ms",
+      "spread": {
+        "min": 77.85497777513228,
+        "median": 81.82318924809793,
+        "max": 86.90012102830222
+      },
+      "samples": [
+        77.85497777513228,
+        81.82318924809793,
+        86.90012102830222
+      ]
+    },
+    "off_throughput_c8": {
+      "value": 42.136824861914185,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 42.08064380810919,
+        "median": 42.136824861914185,
+        "max": 46.999241288809934
+      },
+      "samples": [
+        42.08064380810919,
+        42.136824861914185,
+        46.999241288809934
+      ]
+    },
+    "off_ttft_p50_c8": {
+      "value": 418.5952919651754,
+      "unit": "ms",
+      "spread": {
+        "min": 411.378082993906,
+        "median": 418.5952919651754,
+        "max": 448.6180414678529
+      },
+      "samples": [
+        418.5952919651754,
+        448.6180414678529,
+        411.378082993906
+      ]
+    },
+    "off_ttft_p99_c8": {
+      "value": 870.474106494803,
+      "unit": "ms",
+      "spread": {
+        "min": 856.0706717614084,
+        "median": 870.474106494803,
+        "max": 1750.4835134965833
+      },
+      "samples": [
+        856.0706717614084,
+        870.474106494803,
+        1750.4835134965833
+      ]
+    },
+    "off_inter_token_latency_p50_c8": {
+      "value": 126.1301874765195,
+      "unit": "ms",
+      "spread": {
+        "min": 120.6407499848865,
+        "median": 126.1301874765195,
+        "max": 129.97756252298132
+      },
+      "samples": [
+        126.1301874765195,
+        129.97756252298132,
+        120.6407499848865
+      ]
+    },
+    "off_inter_token_latency_p99_c8": {
+      "value": 446.55229422380216,
+      "unit": "ms",
+      "spread": {
+        "min": 439.5207362482324,
+        "median": 446.55229422380216,
+        "max": 528.7488052505068
+      },
+      "samples": [
+        446.55229422380216,
+        528.7488052505068,
+        439.5207362482324
+      ]
+    },
+    "ngram_throughput_c1": {
+      "value": 19.2992940195012,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 17.16753623990382,
+        "median": 19.2992940195012,
+        "max": 20.48862022728163
+      },
+      "samples": [
+        17.16753623990382,
+        19.2992940195012,
+        20.48862022728163
+      ]
+    },
+    "ngram_ttft_p50_c1": {
+      "value": 99.63787504239008,
+      "unit": "ms",
+      "spread": {
+        "min": 97.6316670421511,
+        "median": 99.63787504239008,
+        "max": 105.81022902624682
+      },
+      "samples": [
+        99.63787504239008,
+        105.81022902624682,
+        97.6316670421511
+      ]
+    },
+    "ngram_ttft_p99_c1": {
+      "value": 139.12003425182778,
+      "unit": "ms",
+      "spread": {
+        "min": 117.34159329440445,
+        "median": 139.12003425182778,
+        "max": 280.3302398021335
+      },
+      "samples": [
+        280.3302398021335,
+        139.12003425182778,
+        117.34159329440445
+      ]
+    },
+    "ngram_inter_token_latency_p50_c1": {
+      "value": 46.338833461049944,
+      "unit": "ms",
+      "spread": {
+        "min": 45.893479080405086,
+        "median": 46.338833461049944,
+        "max": 46.78816650994122
+      },
+      "samples": [
+        46.78816650994122,
+        46.338833461049944,
+        45.893479080405086
+      ]
+    },
+    "ngram_inter_token_latency_p99_c1": {
+      "value": 130.2455559803638,
+      "unit": "ms",
+      "spread": {
+        "min": 118.22941575082945,
+        "median": 130.2455559803638,
+        "max": 288.8621635187868
+      },
+      "samples": [
+        288.8621635187868,
+        130.2455559803638,
+        118.22941575082945
+      ]
+    },
+    "ngram_acceptance_rate_c1": {
+      "value": 0.2978723404255319,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.2978723404255319,
+        "median": 0.2978723404255319,
+        "max": 0.2978723404255319
+      },
+      "samples": [
+        0.2978723404255319,
+        0.2978723404255319,
+        0.2978723404255319
+      ]
+    },
+    "ngram_throughput_c8": {
+      "value": 51.50042039489487,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 49.749734767448736,
+        "median": 51.50042039489487,
+        "max": 52.309549127493895
+      },
+      "samples": [
+        52.309549127493895,
+        51.50042039489487,
+        49.749734767448736
+      ]
+    },
+    "ngram_ttft_p50_c8": {
+      "value": 381.61197950830683,
+      "unit": "ms",
+      "spread": {
+        "min": 381.4099585288204,
+        "median": 381.61197950830683,
+        "max": 424.22739596804604
+      },
+      "samples": [
+        381.4099585288204,
+        424.22739596804604,
+        381.61197950830683
+      ]
+    },
+    "ngram_ttft_p99_c8": {
+      "value": 869.340595016256,
+      "unit": "ms",
+      "spread": {
+        "min": 844.9471130606253,
+        "median": 869.340595016256,
+        "max": 976.9661249942146
+      },
+      "samples": [
+        844.9471130606253,
+        869.340595016256,
+        976.9661249942146
+      ]
+    },
+    "ngram_inter_token_latency_p50_c8": {
+      "value": 124.90735395113006,
+      "unit": "ms",
+      "spread": {
+        "min": 123.13362490385771,
+        "median": 124.90735395113006,
+        "max": 126.00618752185255
+      },
+      "samples": [
+        123.13362490385771,
+        124.90735395113006,
+        126.00618752185255
+      ]
+    },
+    "ngram_inter_token_latency_p99_c8": {
+      "value": 260.99092605290934,
+      "unit": "ms",
+      "spread": {
+        "min": 248.63793693599283,
+        "median": 260.99092605290934,
+        "max": 319.9873642541933
+      },
+      "samples": [
+        260.99092605290934,
+        319.9873642541933,
+        248.63793693599283
+      ]
+    },
+    "ngram_acceptance_rate_c8": {
+      "value": 0.2978723404255319,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.2978723404255319,
+        "median": 0.2978723404255319,
+        "max": 0.2978723404255319
+      },
+      "samples": [
+        0.2978723404255319,
+        0.2978723404255319,
+        0.2978723404255319
+      ]
+    },
+    "ngram_speedup_c1": {
+      "value": 0.9620097715533587,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.85574827761035,
+        "median": 0.9620097715533587,
+        "max": 1.021293983312253
+      },
+      "samples": [
+        0.85574827761035,
+        0.9620097715533587,
+        1.021293983312253
+      ]
+    },
+    "ngram_speedup_c8": {
+      "value": 1.222218820797864,
+      "unit": "ratio",
+      "spread": {
+        "min": 1.180671180860985,
+        "median": 1.222218820797864,
+        "max": 1.2414212342509565
+      },
+      "samples": [
+        1.2414212342509565,
+        1.222218820797864,
+        1.180671180860985
+      ]
+    },
+    "golden_off_prompts_matched": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "golden_off_tokens_compared": {
+      "value": 861,
+      "unit": "tokens",
+      "spread": {
+        "min": 861,
+        "median": 861,
+        "max": 861
+      }
+    },
+    "golden_ngram_prompts_matched": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "golden_ngram_tokens_compared": {
+      "value": 861,
+      "unit": "tokens",
+      "spread": {
+        "min": 861,
+        "median": 861,
+        "max": 861
+      }
+    }
+  },
+  "raw_samples_path": "results/m7/speculative-samples.json"
+}

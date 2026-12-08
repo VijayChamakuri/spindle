@@ -68,6 +68,7 @@ pub struct Config {
     pub capture_steps: bool,
     pub prefix_cache: bool,
     pub prefill_chunk: usize,
+    pub speculative: Option<String>,
 }
 
 /// A configuration variable held a value that could not be parsed.
@@ -267,6 +268,12 @@ impl Config {
             |s| s.parse::<usize>().ok(),
         )?
         .unwrap_or(512);
+        let speculative = parse_var(
+            &lookup,
+            "SPINDLE_SPECULATIVE",
+            "one of \"off\", \"ngram\", or \"draft\"",
+            |s| matches!(s, "off" | "ngram" | "draft").then(|| s.to_owned()),
+        )?;
 
         Ok(Self {
             bind_addr,
@@ -281,6 +288,7 @@ impl Config {
             capture_steps,
             prefix_cache,
             prefill_chunk,
+            speculative,
         })
     }
 

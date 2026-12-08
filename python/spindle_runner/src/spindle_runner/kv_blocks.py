@@ -155,6 +155,17 @@ class BlockAllocator:
         self._tokens[request_id] = new_count
         return added
 
+    def truncate(self, request_id: RequestId, new_tokens: int) -> None:
+        table = self._table(request_id)
+        if new_tokens < 0 or new_tokens > self._tokens[request_id]:
+            raise ValueError(f"invalid truncate length {new_tokens}")
+        keep = blocks_needed(new_tokens, self.block_size)
+        while len(table) > keep:
+            block = table.pop()
+            self._owner[block] = None
+            self._free.append(block)
+        self._tokens[request_id] = new_tokens
+
     def free(self, request_id: RequestId) -> list[int]:
         """Return every block of ``request_id`` to the free list."""
         if request_id not in self._tables:
@@ -271,6 +282,24 @@ class PagedKVPool:
         self.keys = [torch.zeros(shape, dtype=dtype, device=device) for _ in range(num_layers)]
         self.values = [torch.zeros(shape, dtype=dtype, device=device) for _ in range(num_layers)]
         self.device = torch.device(device)
+
+    def rollback(self, blocks: Sequence[int], start: int, count: int) -> None:
+        if count <= 0:
+            return
+        bs = self.block_size
+        b_idx = torch.tensor(
+            [blocks[p // bs] for p in range(start, start + count)],
+            dtype=torch.long,
+            device=self.device,
+        )
+        o_idx = torch.tensor(
+            [p % bs for p in range(start, start + count)],
+            dtype=torch.long,
+            device=self.device,
+        )
+        for k, v in zip(self.keys, self.values, strict=True):
+            k[b_idx, :, o_idx] = 0
+            v[b_idx, :, o_idx] = 0
 
     @staticmethod
     def bytes_per_slot(

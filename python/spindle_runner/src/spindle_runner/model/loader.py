@@ -16,6 +16,7 @@ import torch
 from safetensors import safe_open
 
 from spindle_runner.model.config import Qwen2Config
+from spindle_runner.model.quant import make_quant_linear
 from spindle_runner.model.qwen2 import Qwen2Model, RotaryEmbedding
 
 
@@ -70,20 +71,31 @@ def safetensors_files(checkpoint_dir: Path) -> list[Path]:
     return files
 
 
+_QUANT_SUBS = ("attn.wq", "attn.wk", "attn.wv", "attn.wo", "mlp.gate", "mlp.up", "mlp.down")
+
+
 def load_model(
     checkpoint_dir: str | Path,
     dtype: torch.dtype = torch.float32,
     device: str | torch.device = "cpu",
+    weights: str = "fp32",
 ) -> Qwen2Model:
-    """Build a :class:`Qwen2Model` from ``config.json`` and the safetensors weights."""
     checkpoint_dir = Path(checkpoint_dir)
     cfg = Qwen2Config.from_file(checkpoint_dir / "config.json")
 
     with torch.device("meta"):
         model = Qwen2Model(cfg)
     expected = {name: p.shape for name, p in model.named_parameters()}
+    quant_prefixes = (
+        {f"blocks.{i}.{sub}" for i in range(cfg.num_hidden_layers) for sub in _QUANT_SUBS}
+        if weights != "fp32"
+        else set()
+    )
 
     state: dict[str, torch.Tensor] = {}
+    quant_weights: dict[str, torch.nn.Module] = {}
+    quant_biases: dict[str, torch.Tensor] = {}
+    seen: set[str] = set()
     unexpected: list[str] = []
     for file in safetensors_files(checkpoint_dir):
         with safe_open(str(file), framework="pt", device="cpu") as f:
@@ -98,9 +110,19 @@ def load_model(
                         f"tensor {ckpt_name!r} has shape {tuple(tensor.shape)}, "
                         f"expected {tuple(expected[ours])}"
                     )
-                state[ours] = tensor.to(dtype=dtype, device=device)
+                seen.add(ours)
+                prefix, leaf = ours.rsplit(".", 1)
+                if prefix in quant_prefixes:
+                    if leaf == "weight":
+                        quant_weights[prefix] = make_quant_linear(
+                            tensor, None, weights, dtype, device
+                        )
+                    else:
+                        quant_biases[prefix] = tensor.to(dtype=dtype, device=device)
+                else:
+                    state[ours] = tensor.to(dtype=dtype, device=device)
 
-    missing = sorted(set(expected) - set(state))
+    missing = sorted(set(expected) - seen)
     if unexpected or missing:
         parts = []
         if missing:
@@ -111,8 +133,17 @@ def load_model(
             f"checkpoint {checkpoint_dir} does not match config: " + "; ".join(parts)
         )
 
-    model.load_state_dict(state, strict=True, assign=True)
-    # Non-persistent buffers were created on the meta device; rebuild them for real.
+    for prefix, mod in quant_weights.items():
+        if prefix in quant_biases:
+            mod.register_buffer("bias", quant_biases[prefix])
+        _, layer_idx, group, attr = prefix.split(".")
+        setattr(getattr(model.blocks[int(layer_idx)], group), attr, mod)
+
+    if weights == "fp32":
+        model.load_state_dict(state, strict=True, assign=True)
+    else:
+        res = model.load_state_dict(state, strict=False, assign=True)
+        assert not res.unexpected_keys
     model.rope = RotaryEmbedding(cfg.head_dim, cfg.rope_theta).to(device)
     model.eval()
     return model
