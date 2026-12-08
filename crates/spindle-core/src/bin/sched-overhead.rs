@@ -29,12 +29,13 @@ fn group(scheduler: &mut Scheduler, ids: &mut u64, batch: usize, samples: &mut V
     }
     while scheduler.has_work() {
         let started = Instant::now();
-        for entry in scheduler.prefill() {
-            let token = (entry.prompt.last().expect("fixed prompt") + 1) % 256;
+        let (decode, extend) = scheduler.plan();
+        for entry in decode {
+            let token = (entry.token + 1) % 256;
             scheduler.accept(entry.id, token, false);
         }
-        for entry in scheduler.decode() {
-            let token = (entry.token + 1) % 256;
+        for entry in extend.into_iter().filter(|entry| entry.sample) {
+            let token = (entry.tokens.last().expect("fixed prompt") + 1) % 256;
             scheduler.accept(entry.id, token, false);
         }
         black_box(scheduler.finish_step());
@@ -79,7 +80,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut metrics = Map::new();
     let mut raw = Map::new();
     for batch in LEVELS {
-        let mut scheduler = Scheduler::new(BlockAllocator::default(), batch, 64)?;
+        let mut scheduler = Scheduler::new(BlockAllocator::default(), batch, 64, false, 0)?;
         let mut ids = 0;
         group(&mut scheduler, &mut ids, batch, &mut Vec::new());
         let mut measured = Vec::new();
@@ -100,13 +101,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         println!(
             "Rust batch {batch}: {RUNS} runs, {} steps per run",
-            GROUPS * (NEW_TOKENS - 1)
+            GROUPS * NEW_TOKENS
         );
         metrics.insert(format!("step_p50_b{batch}"), spread(&medians));
         metrics.insert(format!("step_p99_b{batch}"), spread(&p99s));
         raw.insert(batch.to_string(), json!(measured));
     }
-    let path = "results/m4/sched-overhead-mac-cpu-rust.json";
+    let path = "results/tmp/sched-overhead-mac-cpu-rust.json";
     let result = json!({
         "schema_version": 1, "benchmark": "scheduler_overhead", "engine": "spindle-rust",
         "command": "cargo run --release --locked -p spindle-core --bin sched-overhead",
@@ -124,7 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "settings": {"prompt_tokens": PROMPT, "max_new_tokens": NEW_TOKENS, "groups_per_run": GROUPS},
         "metrics": metrics, "raw_samples_path": path, "raw": raw
     });
-    fs::create_dir_all("results/m4")?;
+    fs::create_dir_all("results/tmp")?;
     fs::write(path, serde_json::to_string(&result)? + "\n")?;
     println!("wrote {path}");
     Ok(())

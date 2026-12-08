@@ -41,7 +41,7 @@ def worker_process() -> None:
 
     class SlowFakeWorker(ModelWorker):
         def step(self, batch: Step) -> dict:
-            if batch.prefill or batch.decode:
+            if batch.extend or batch.decode:
                 sleep(0.025)
             return super().step(batch)
 
@@ -53,13 +53,13 @@ def worker_process() -> None:
 
 @asynccontextmanager
 async def running(
-    client: httpx.AsyncClient, address: str, *args: str
+    client: httpx.AsyncClient, address: str, *args: str, batch_size: str = "1"
 ) -> AsyncIterator[asyncio.subprocess.Process]:
     env = {
         key: val for key, val in os.environ.items() if not key.startswith("SPINDLE_")
     }
     env.update(
-        SPINDLE_MAX_BATCH_SIZE="1",
+        SPINDLE_MAX_BATCH_SIZE=batch_size,
         SPINDLE_MAX_QUEUE="1",
         SPINDLE_PROVIDERS="fake",
         SPINDLE_RUNNER_MODE="worker",
@@ -177,6 +177,48 @@ async def queue_and_disconnect(client: httpx.AsyncClient) -> None:
     print("Full queue returns 429 and a live disconnect releases all KV blocks")
 
 
+async def shared_prefix_disconnect(client: httpx.AsyncClient) -> None:
+    bodies = [
+        {
+            **BODY,
+            "messages": [{"role": "user", "content": "Shared prompt " * 5 + suffix}],
+            "max_tokens": 200,
+        }
+        for suffix in ("first", "second")
+    ]
+    prompts = [
+        (await client.post(WORKER + "/prepare", json=body))
+        .raise_for_status()
+        .json()["prompt"]
+        for body in bodies
+    ]
+    common = next(i for i, (a, b) in enumerate(zip(*prompts)) if a != b)
+    async with client.stream("POST", CHAT, json=bodies[0]) as first:
+        first_frames = sse_data(first.raise_for_status())
+        await anext(first_frames)
+        await anext(first_frames)
+        async with client.stream("POST", CHAT, json=bodies[1]) as second:
+            second_frames = sse_data(second.raise_for_status())
+            await anext(second_frames)
+            await anext(second_frames)
+            shared = await metric(client, "kv_shared_references")
+            assert shared == common // 16 > 0, (
+                await client.get(GATEWAY + "/metrics")
+            ).text
+        await wait_metric(client, "kv_shared_references", 0)
+        assert await metric(client, "kv_blocks_in_use") > 0
+    await wait_metric(client, "running_requests", 0)
+    await wait_metric(client, "kv_blocks_in_use", 0)
+    assert await metric(client, "kv_shared_references") == 0
+    cached = await metric(client, "kv_blocks_cached")
+    free = await metric(client, "kv_blocks_free")
+    assert cached >= shared
+    assert cached + free == await metric(client, "kv_blocks_total")
+    print(
+        "Overlapping streams share full blocks and both disconnects return all blocks"
+    )
+
+
 async def observability(client: httpx.AsyncClient) -> None:
     async with asyncio.timeout(50):
         while True:
@@ -239,6 +281,13 @@ async def main(binary: str, check_grafana: bool) -> None:
             )
         assert await asyncio.wait_for(gateway.wait(), 5) == 0
         print("SIGTERM settles an active stream and the gateway exits cleanly")
+
+    async with (
+        httpx.AsyncClient(timeout=10, trust_env=False) as client,
+        running(client, WORKER, sys.executable, __file__, "--worker"),
+        running(client, GATEWAY, binary, batch_size="2"),
+    ):
+        await shared_prefix_disconnect(client)
 
 
 if __name__ == "__main__":

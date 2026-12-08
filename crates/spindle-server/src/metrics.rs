@@ -39,6 +39,12 @@ pub struct Metrics {
     pub(crate) tokens: IntCounter,
     pub(crate) kv_in_use: IntGauge,
     pub(crate) kv_total: IntGauge,
+    pub(crate) kv_cached: IntGauge,
+    pub(crate) kv_free: IntGauge,
+    pub(crate) kv_shared: IntGauge,
+    pub(crate) admissions: IntCounter,
+    pub(crate) prefix_hits: IntCounter,
+    pub(crate) preemptions: IntCounter,
     pub(crate) running: IntGauge,
     pub(crate) waiting: IntGauge,
     pub(crate) batch: Histogram,
@@ -95,6 +101,13 @@ impl Metrics {
                 IntGauge::new(format!("spindle_gateway_{name}"), help).expect("valid gauge"),
             )
         };
+        let counter = |name, help| {
+            register(
+                &registry,
+                IntCounter::new(format!("spindle_gateway_{name}_total"), help)
+                    .expect("valid counter"),
+            )
+        };
         Self {
             queue: histogram(
                 "queue_time_seconds",
@@ -135,7 +148,16 @@ impl Metrics {
                 )
                 .expect("valid token counter"),
             ),
-            kv_in_use: gauge("kv_blocks_in_use", "Allocated KV blocks"),
+            kv_in_use: gauge("kv_blocks_in_use", "KV blocks with an active owner"),
+            kv_cached: gauge("kv_blocks_cached", "Cached KV blocks without active owners"),
+            kv_free: gauge("kv_blocks_free", "Unallocated KV blocks"),
+            kv_shared: gauge(
+                "kv_shared_references",
+                "KV references beyond the first owner",
+            ),
+            admissions: counter("admissions", "First admissions"),
+            prefix_hits: counter("prefix_hits", "First admissions reusing a cached prefix"),
+            preemptions: counter("preemptions", "Sequences requeued for recompute"),
             kv_total: gauge("kv_blocks_total", "KV pool capacity in blocks"),
             running: gauge("running_requests", "Admitted requests"),
             waiting: gauge("waiting_requests", "Requests waiting for admission"),

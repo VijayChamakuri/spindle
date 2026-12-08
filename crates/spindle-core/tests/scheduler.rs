@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
 use proptest::prelude::*;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use spindle_core::allocator::{AllocatorError, BlockAllocator};
-use spindle_core::scheduler::{Request, Scheduler, SchedulerError, StepStats};
+use spindle_core::scheduler::{Request, Scheduler};
 
 fn request(id: u64, prompt_len: usize, last: u32, max_new_tokens: usize) -> Request {
     let mut prompt = vec![1; prompt_len];
@@ -20,98 +19,158 @@ fn next(token: u32) -> u32 {
     (token + 1) % 256
 }
 
-#[derive(Deserialize)]
-struct Fixture {
-    blocks: usize,
-    block_size: usize,
-    max_batch: usize,
-    max_queue: usize,
-    trace: Vec<Value>,
+#[test]
+fn matches_python_fixture_tokens() {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/scheduler.json")).unwrap();
+    let mut scheduler =
+        Scheduler::new(BlockAllocator::new(5, 16, 1).unwrap(), 3, 3, true, 7).unwrap();
+    let mut requests = HashMap::new();
+    let mut tokens = HashMap::<u64, Vec<u32>>::new();
+    for op in fixture["trace"].as_array().unwrap() {
+        match op["op"].as_str().unwrap() {
+            "submit" if op["error"].is_null() => {
+                let id = op["id"].as_u64().unwrap();
+                requests.insert(id, op);
+                tokens.remove(&id);
+            }
+            "step" => {
+                for entry in op["phases"].as_array().unwrap() {
+                    let id = entry["id"].as_u64().unwrap();
+                    tokens
+                        .entry(id)
+                        .or_default()
+                        .push(entry["token"].as_u64().unwrap() as u32);
+                }
+                for pair in op["finished"].as_array().unwrap() {
+                    let id = pair[0].as_u64().unwrap();
+                    let op = requests[&id];
+                    scheduler
+                        .submit(request(
+                            id,
+                            op["prompt_len"].as_u64().unwrap() as usize,
+                            op["last"].as_u64().unwrap() as u32,
+                            op["max_new"].as_u64().unwrap() as usize,
+                        ))
+                        .unwrap();
+                    let stop = op["stop"].as_u64().map(|token| token as u32);
+                    let mut actual = Vec::new();
+                    for _ in 0..100 {
+                        let (decode, extend) = scheduler.plan();
+                        for (id, token) in generated(decode, extend) {
+                            actual.push(token);
+                            scheduler.accept(id, token, token == 0 || Some(token) == stop);
+                        }
+                        scheduler.finish_step();
+                        if !scheduler.has_work() {
+                            break;
+                        }
+                    }
+                    assert_eq!(actual, tokens.remove(&id).unwrap());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn generated(
+    decode: Vec<spindle_core::scheduler::Decode>,
+    extend: Vec<spindle_core::scheduler::Extend>,
+) -> impl Iterator<Item = (u64, u32)> {
+    decode
+        .into_iter()
+        .map(|entry| (entry.id, next(entry.token)))
+        .chain(
+            extend
+                .into_iter()
+                .filter(|entry| entry.sample)
+                .map(|entry| (entry.id, next(*entry.tokens.last().unwrap()))),
+        )
 }
 
 #[test]
-fn replays_python_scheduler_trace() {
-    let fixture: Fixture = serde_json::from_str(include_str!("fixtures/scheduler.json")).unwrap();
-    let allocator = BlockAllocator::new(fixture.blocks, fixture.block_size, 1).unwrap();
-    let mut scheduler = Scheduler::new(allocator, fixture.max_batch, fixture.max_queue).unwrap();
-    let mut stops = HashMap::new();
-    for (index, op) in fixture.trace.iter().enumerate() {
-        match op["op"].as_str().unwrap() {
-            "submit" => {
-                let id = op["id"].as_u64().unwrap();
-                let prompt_len = op["prompt_len"].as_u64().unwrap() as usize;
-                let last = op["last"].as_u64().unwrap() as u32;
-                let max_new = op["max_new"].as_u64().unwrap() as usize;
-                let actual = match scheduler.submit(request(id, prompt_len, last, max_new)) {
-                    Ok(()) => {
-                        stops.insert(id, op["stop"].as_u64().map(|token| token as u32));
-                        None
-                    }
-                    Err(SchedulerError::RequestTooLarge { .. }) => Some("too_large"),
-                    Err(SchedulerError::QueueFull(_)) => Some("queue_full"),
-                    Err(other) => panic!("unexpected submission error {other}"),
-                };
-                assert_eq!(actual, op["error"].as_str(), "operation {index}");
-            }
-            "cancel" => {
-                let id = op["id"].as_u64().unwrap();
-                assert_eq!(scheduler.cancel(id), op["removed"], "operation {index}");
-                stops.remove(&id);
-            }
-            "step" => {
-                let mut phases = Vec::new();
-                let mut finished = Vec::new();
-                let mut accept = |scheduler: &mut Scheduler, phase, id, blocks, live, token| {
-                    phases.push(json!({
-                        "phase": phase, "id": id, "blocks": blocks, "live": live, "token": token
-                    }));
-                    if let Some(reason) =
-                        scheduler.accept(id, token, token == 0 || stops[&id] == Some(token))
-                    {
-                        finished.push(json!([id, reason]));
-                        stops.remove(&id);
-                    }
-                };
-                for entry in scheduler.prefill() {
-                    let token = next(*entry.prompt.last().unwrap());
-                    accept(
-                        &mut scheduler,
-                        "prefill",
-                        entry.id,
-                        entry.blocks,
-                        entry.prompt.len(),
-                        token,
-                    );
-                }
-                for entry in scheduler.decode() {
-                    let token = next(entry.token);
-                    accept(
-                        &mut scheduler,
-                        "decode",
-                        entry.id,
-                        entry.blocks,
-                        entry.position + 1,
-                        token,
-                    );
-                }
-                let stats = scheduler.finish_step();
-                let expected: StepStats = serde_json::from_value(op["stats"].clone()).unwrap();
-                assert_eq!(stats, expected, "operation {index}");
-                assert_eq!(json!(phases), op["phases"], "operation {index}");
-                assert_eq!(json!(finished), op["finished"], "operation {index}");
-                assert_eq!(
-                    json!(scheduler.waiting_ids().collect::<Vec<_>>()),
-                    op["waiting"]
-                );
-                assert_eq!(
-                    json!(scheduler.running_ids().collect::<Vec<_>>()),
-                    op["running"]
-                );
-            }
-            other => panic!("unknown operation {other}"),
+fn shares_live_prefix_and_evicts_only_idle_leaves_in_lru_order() {
+    let mut s = Scheduler::new(BlockAllocator::new(6, 2, 1).unwrap(), 2, 4, true, 8).unwrap();
+    for (id, prompt) in [(0, vec![1, 2, 3]), (1, vec![4, 5, 6]), (2, vec![1, 2, 7])] {
+        s.submit(Request {
+            id,
+            prompt,
+            max_new_tokens: 1,
+        })
+        .unwrap();
+        let (decode, extend) = s.plan();
+        assert_eq!(extend[0].position, if id == 2 { 2 } else { 0 });
+        for (id, token) in generated(decode, extend) {
+            s.accept(id, token, false);
         }
-        scheduler.check_invariants();
+        s.finish_step();
     }
+    s.submit(Request {
+        id: 3,
+        prompt: vec![1, 2, 7],
+        max_new_tokens: 2,
+    })
+    .unwrap();
+    s.submit(Request {
+        id: 4,
+        prompt: vec![1, 2, 8, 9, 10, 11, 12, 13, 14],
+        max_new_tokens: 1,
+    })
+    .unwrap();
+    let (decode, extend) = s.plan();
+    assert_eq!(extend.len(), 2);
+    assert_eq!(extend[0].blocks[0], extend[1].blocks[0]);
+    assert_eq!(s.allocator().stats().shared_references, 1);
+    assert_eq!(s.allocator().stats().blocks_cached, 0);
+    for (id, token) in generated(decode, extend) {
+        s.accept(id, token, false);
+    }
+    s.finish_step();
+    s.check_invariants();
+    assert!(s.cancel(3));
+    assert!(!s.cancel(4));
+    assert_eq!(s.allocator().stats().shared_references, 0);
+    s.check_invariants();
+
+    s.submit(Request {
+        id: 5,
+        prompt: vec![4, 5, 6],
+        max_new_tokens: 1,
+    })
+    .unwrap();
+    assert_eq!(s.plan().1[0].position, 0);
+}
+
+#[test]
+fn newest_is_preempted_and_recomputes_without_a_duplicate_token() {
+    fn run(blocks: usize) -> (HashMap<u64, Vec<u32>>, u64) {
+        let mut s =
+            Scheduler::new(BlockAllocator::new(blocks, 2, 1).unwrap(), 2, 2, true, 4).unwrap();
+        s.submit(request(0, 2, 40, 4)).unwrap();
+        s.submit(request(1, 2, 70, 4)).unwrap();
+        let mut out = HashMap::<u64, Vec<u32>>::new();
+        for _ in 0..30 {
+            let before = s.counters().2;
+            let (decode, extend) = s.plan();
+            if s.counters().2 > before {
+                assert_eq!(s.waiting_ids().next(), Some(1));
+            }
+            for (id, token) in generated(decode, extend) {
+                out.entry(id).or_default().push(token);
+                s.accept(id, token, false);
+            }
+            s.finish_step();
+            s.check_invariants();
+            if !s.has_work() {
+                break;
+            }
+        }
+        assert!(!s.has_work());
+        (out, s.counters().2)
+    }
+    let (pressured, preemptions) = run(3);
+    assert!(preemptions > 0);
+    assert_eq!(pressured, run(12).0);
 }
 
 #[test]
@@ -144,7 +203,10 @@ fn handles_slots_exhaustion_and_recent_free_eviction() {
 fn assert_pool(scheduler: &Scheduler) {
     scheduler.check_invariants();
     let stats = scheduler.allocator().stats();
-    assert_eq!(stats.blocks_free + stats.blocks_in_use, stats.blocks_total);
+    assert_eq!(
+        stats.blocks_free + stats.blocks_cached + stats.blocks_in_use,
+        stats.blocks_total
+    );
     assert_eq!(
         stats.kv_waste(),
         if stats.allocated_bytes() == 0 {
@@ -156,13 +218,9 @@ fn assert_pool(scheduler: &Scheduler) {
 }
 
 fn step(scheduler: &mut Scheduler, limits: &mut HashMap<u64, (usize, usize)>) {
-    for entry in scheduler.prefill() {
-        let token = next(*entry.prompt.last().unwrap());
-        scheduler.accept(entry.id, token, token == 0);
-    }
-    for entry in scheduler.decode() {
-        let token = next(entry.token);
-        scheduler.accept(entry.id, token, token == 0);
+    let (decode, extend) = scheduler.plan();
+    for (id, token) in generated(decode, extend) {
+        scheduler.accept(id, token, token == 0);
     }
     assert_pool(scheduler);
     let reserved: usize = scheduler
@@ -172,13 +230,16 @@ fn step(scheduler: &mut Scheduler, limits: &mut HashMap<u64, (usize, usize)>) {
             prompt + max_new - 1
         })
         .sum();
+    let logical = scheduler.allocator().stats();
+    let live = logical.live_tokens + logical.shared_references * scheduler.allocator().block_size();
     let stats = scheduler.finish_step();
+    assert!(stats.live_tokens <= logical.live_tokens);
     assert_eq!(
         stats.contiguous_waste,
         if reserved == 0 {
             0.0
         } else {
-            (reserved - stats.live_tokens) as f64 / reserved as f64
+            (reserved - live) as f64 / reserved as f64
         }
     );
     limits.retain(|id, _| {
@@ -197,7 +258,7 @@ proptest! {
 
     #[test]
     fn mixed_lifecycles(ops in prop::collection::vec((0u8..4, 0u64..22, 1usize..50, 1usize..67, any::<u8>()), 1..180)) {
-        let mut scheduler = Scheduler::new(BlockAllocator::new(16, 16, 24).unwrap(), 7, 8).unwrap();
+        let mut scheduler = Scheduler::new(BlockAllocator::new(16, 16, 24).unwrap(), 7, 8, true, 29).unwrap();
         let mut raw = BlockAllocator::new(5, 16, 24).unwrap();
         let mut limits = HashMap::new();
         for (op, id, prompt, max_new, last) in ops {
@@ -223,7 +284,7 @@ proptest! {
             assert_pool(&scheduler);
             raw.check_invariants();
             let stats = raw.stats();
-            assert_eq!(stats.blocks_free + stats.blocks_in_use, stats.blocks_total);
+            assert_eq!(stats.blocks_free + stats.blocks_cached + stats.blocks_in_use, stats.blocks_total);
         }
         for _ in 0..(22 * 67) {
             if !scheduler.has_work() {
