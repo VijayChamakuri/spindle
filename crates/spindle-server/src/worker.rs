@@ -24,6 +24,12 @@ pub(crate) struct WorkerHealth {
     pub device: String,
     pub block_size: usize,
     pub num_blocks: usize,
+    #[serde(default)]
+    pub weights: String,
+    #[serde(default)]
+    pub weight_bytes: u64,
+    #[serde(default)]
+    pub speculative: String,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +37,8 @@ pub(crate) struct Prepared {
     pub prompt: Vec<TokenId>,
     pub max_new_tokens: usize,
     pub stop: Vec<String>,
+    #[serde(default)]
+    pub json_schema: Option<Value>,
 }
 
 pub(crate) enum PrepareError {
@@ -43,6 +51,8 @@ pub(crate) struct ExtendEntry {
     #[serde(flatten)]
     pub input: Extend,
     pub stop: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub json_schema: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -66,6 +76,10 @@ pub(crate) struct WorkerToken {
 pub(crate) struct StepOutput {
     pub tokens: Vec<WorkerToken>,
     pub compute_ns: u64,
+    #[serde(default)]
+    pub spec_drafted: u64,
+    #[serde(default)]
+    pub spec_accepted: u64,
 }
 
 impl Worker {

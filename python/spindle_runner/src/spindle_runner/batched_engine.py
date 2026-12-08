@@ -84,6 +84,21 @@ class PagedModelRunner:
         positions = torch.arange(segment.start, segment.start + segment.n, device=self.device)
         return self.model(ids, positions, cache=view, last_only=last_only)
 
+    @torch.inference_mode()
+    def extend_logits_batch(
+        self, token_seqs: list[list[int]], segments: list[Segment]
+    ) -> torch.Tensor:
+        view = PagedBatchView(self.pool, segments)
+        ids = torch.tensor(
+            [tok for seq in token_seqs for tok in seq], dtype=torch.long, device=self.device
+        )
+        positions = torch.tensor(
+            [pos for seg in segments for pos in range(seg.start, seg.start + seg.n)],
+            dtype=torch.long,
+            device=self.device,
+        )
+        return self.model(ids, positions, cache=view, last_only=False)
+
     def decode(self, requests: Sequence[Request]) -> list[int]:
         alloc = self.pool.allocator
         assert alloc is not None
