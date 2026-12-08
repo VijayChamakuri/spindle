@@ -4,13 +4,18 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M7 (speculative decoding, int8/int4 weights, JSON-schema constrained decoding).**
-All M7 stop-rule checks passed on Mac CPU: all-off and `ngram` goldens matched
-20/20 prompts (861 tokens), and constrained decoding validated 480/480 outputs
-across 24 schemas and 20 golden prompts. `ngram` reached 1.222x at c8 (0.962x
-at c1, 29.8% acceptance); `int8`/`int4` reduced resident weights from 1884.6
-MiB to 862.0 / 700.9 MiB; constrained decoding ran at 0.975x unconstrained at
-c1.
+**M8 (multi-LoRA hot swap, tool calling, embeddings, API fuzzing, graceful shutdown).**
+All M8 stop-rule checks passed on Mac CPU (`47bf1cf`, `git_dirty: false`):
+all-off golden 20/20 (861 tokens), both LoRA adapters 20/20 vs manual merged HF
+weights with mixed-batch parity, c8 hot swap with 0 dropped requests (load/unload
+median 3.14 / 1.28 ms; c8 throughput 0.940x with 1 adapter, 1.075x with 4 mixed),
+8/8 tool-calling cases, embeddings `0.00e+00` max diff vs HF, 20,000 seeded fuzz
+iterations with 0 crashes, and graceful `SIGTERM` drain (503 admission stop,
+in-flight completion, exit 0).
+[Mac M8 benchmarks](BENCHMARKS.md#m8-mac-mac-cpu-apple-m2-float32) · [ADR 0010](docs/adr/0010-m8-lora-tools-fuzz.md)
+
+M7 added speculative decoding, int8/int4 weights, and JSON-schema constrained
+decoding.
 [Mac M7 benchmarks](BENCHMARKS.md#m7-mac-mac-cpu-apple-m2-float32) · [ADR 0009](docs/adr/0009-m7-speculative-quant-constrained.md)
 
 M6 added prefix caching, chunked prefill, and recompute preemption.
