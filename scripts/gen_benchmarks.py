@@ -1,5 +1,3 @@
-"""Generate BENCHMARKS.md from the committed Mac benchmark result files."""
-
 import json
 import re
 from pathlib import Path
@@ -57,7 +55,7 @@ def commands(sources: dict[str, dict]) -> str:
         f"- {link(path, Path(path).stem)} · `{result['command']}`"
         + (
             f" · {link(result['raw_samples_path'], 'raw samples')}"
-            if result["raw_samples_path"] != path
+            if result.get("raw_samples_path", path) != path
             else " · raw samples are in the same file"
         )
         for path, result in sources.items()
@@ -450,6 +448,205 @@ GPU = """## Rented GPU ([named GPU])
 """.rstrip()
 
 
+def gpu_m5() -> str:
+    files = (
+        "kernel-correctness-gpu",
+        "kernel-bench-gpu",
+        "golden-gpu-0.5b-fp32",
+        "golden-gpu-7b-bf16",
+        "latency-gpu-spindle-rust",
+        "latency-gpu-spindle-python",
+        "latency-gpu-hf-generate",
+        "latency-gpu-spindle-python-graphs-off",
+        "stop-rule",
+    )
+    paths = {name: f"results/m5/{name}.json" for name in files}
+    results = {
+        name: json.loads((ROOT / path).read_text("utf-8"))
+        for name, path in paths.items()
+    }
+    stop = results["stop-rule"]
+    assert all(
+        row["mode"] == "gpu"
+        and row["gpu"] == stop["gpu"]
+        and row["git_sha"] == stop["git_sha"]
+        for row in results.values()
+    )
+    correctness, bench = (results[name] for name in files[:2])
+    cases, logprobs = correctness["cases"], correctness["logprob_max_abs"]
+    errors = []
+    for dtype, limit in (("fp32", "1e-4"), ("fp16", "2e-2"), ("bf16", "2e-2")):
+        values = [
+            c["max_abs_error"]
+            for c in cases
+            if f"[{dtype}-" in c["case"] and "max_abs_error" in c
+        ]
+        errors.append(
+            (f"{dtype.upper()} attention", len(values), f"{max(values):.6g}", limit)
+        )
+    errors += [
+        ("0.5B FP32 logprob", 1, f"{logprobs['fp32']:.6g}", "1e-4"),
+        ("0.5B BF16 logprob", 1, f"{logprobs['bf16']:.6g}", "Measured"),
+    ]
+    speed = []
+    for row in bench["cases"]:
+        spindle, sdpa = row["spindle"], row["sdpa_flash"]
+        timing = tuple(
+            f"{r['median_ms']:.4f} ({r['min_ms']:.4f} / {r['max_ms']:.4f})"
+            for r in (spindle, sdpa)
+        )
+        ratio = row["speedup"]["sdpa_flash"]
+        outcome = "Win" if ratio > 1 else "Loss" if ratio < 1 else "Tie"
+        speed.append((row["batch"], row["context"], *timing, f"{ratio:.3f}x", outcome))
+    flashinfer = bench["cases"][0]["flashinfer"]
+    goldens = []
+    for name in files[2:4]:
+        r = results[name]
+        goldens.append(
+            (
+                r["model"]["name"],
+                r["model"]["dtype"],
+                f"{r['matched_prompts']}/{r['prompts']}",
+                f"{r['matching_tokens']}/{r['tokens_compared']} ({r['token_match_rate']:.2%})",
+                link(paths[name], "JSON"),
+            )
+        )
+    engines = (
+        ("Rust gateway", files[4]),
+        ("Python, graphs on", files[5]),
+        ("HF generate", files[6]),
+        ("Python, graphs off", files[7]),
+    )
+    levels = results[files[4]]["concurrency"]
+    latency_rows = []
+    for label, name in engines:
+        report = results[name]
+        samples = json.loads((ROOT / report["raw_samples_path"]).read_text("utf-8"))[
+            "levels"
+        ]
+        for level in report["concurrency"]:
+            counts = sorted(
+                {run["output_tokens"] for run in samples[str(level)]["runs"]}
+            )
+            latency_rows.append(
+                (
+                    level,
+                    label,
+                    with_spread(report, f"throughput_c{level}"),
+                    "/".join(map(str, counts)),
+                    *(
+                        paired_latency(report, metric, level)
+                        for metric in ("ttft", "inter_token_latency", "end_to_end")
+                    ),
+                    link(paths[name], "JSON"),
+                )
+            )
+    latency_rows.sort(key=lambda row: row[0])
+    threshold = 0.95
+    ratios = stop["throughput_ratios"]
+    comparisons = [
+        (
+            level,
+            f"{ratios[str(level)]:.5f}x",
+            "Pass" if ratios[str(level)] >= threshold else "Miss",
+        )
+        for level in levels
+    ]
+    graphs = [
+        (
+            level,
+            with_spread(results[files[5]], f"throughput_c{level}"),
+            with_spread(results[files[7]], f"throughput_c{level}"),
+            f"{stop['graph_speedup'][str(level)]:.3f}x",
+        )
+        for level in results[files[7]]["concurrency"]
+    ]
+    sweep = results[files[4]]
+    first = bench["cases"][0]["spindle"]
+    return "\n\n".join(
+        (
+            f"## M5 GPU ({stop['gpu']})",
+            (
+                f"Lambda single-GPU run. Reported device memory {stop['gpu_memory']}, driver "
+                f"{stop['driver']}, CUDA {stop['cuda']}, Torch {stop['torch']}, Triton {stop['triton']}. "
+                f"Measured at clean commit `{stop['git_sha']}`. {link(paths['stop-rule'], 'Run metadata')}"
+            ),
+            "### CUDA kernel correctness",
+            table(("Check", "Cases", "Measured max abs difference", "Limit"), errors),
+            f"The CUDA grid passed. {link(paths[files[0]], 'Per-case errors')}",
+            "### BF16 kernel speed against contiguous PyTorch SDPA (FlashAttention)",
+            (
+                f"Timings are median (min / max) milliseconds per call over {len(first['samples_ms'])} "
+                f"runs of {first['iterations_per_run']} calls. The ratio divides SDPA time by Triton time."
+            ),
+            table(
+                (
+                    "Batch",
+                    "Context",
+                    "Triton (ms)",
+                    "SDPA (ms)",
+                    "SDPA / Triton",
+                    "Triton outcome",
+                ),
+                speed,
+            ),
+            (
+                "FlashInfer installed successfully. The kernel benchmark reports that it could not "
+                f"run because `ninja` was unavailable (`{flashinfer['error']}`). "
+                f"{link('results/m5/flashinfer-install.json', 'Install JSON')} · "
+                f"{link(paths[files[1]], 'Kernel benchmark JSON')}"
+            ),
+            "### Greedy goldens",
+            "The 0.5B run used the frozen Hugging Face reference. The 7B run used Hugging Face BF16 generation.",
+            table(
+                (
+                    "Model",
+                    "Dtype",
+                    "Exact prompts",
+                    "Matching token positions",
+                    "Source",
+                ),
+                goldens,
+            ),
+            "### Qwen 7B BF16 latency and throughput",
+            (
+                f"Each concurrency used {sweep['warmup_rounds']} warmup rounds and {sweep['runs']} "
+                f"measured runs on the {link(sweep['trace'], 'frozen trace')} with a "
+                f"{sweep['settings']['max_new_tokens']}-token cap. Throughput and latency show "
+                "median (min / max) across runs. TTFT starts at client dispatch. "
+                "Per-run output totals are shown because HF and Spindle generated different token counts."
+            ),
+            table(
+                (
+                    "Concurrency",
+                    "Engine",
+                    "Output tokens/s",
+                    "Tokens per run",
+                    "TTFT (ms)",
+                    "Inter-token gap (ms)",
+                    "End-to-end (ms)",
+                    "Source",
+                ),
+                latency_rows,
+            ),
+            "### Rust throughput stop rule",
+            f"**Miss.** The gateway needed at least {threshold:.2f}x standalone Python at every concurrency.",
+            table(("Concurrency", "Rust / Python", "Outcome"), comparisons),
+            "### Python with and without CUDA graphs",
+            table(
+                (
+                    "Concurrency",
+                    "Graphs on (tokens/s)",
+                    "Graphs off (tokens/s)",
+                    "On / off",
+                ),
+                graphs,
+            ),
+            commands({paths[name]: results[name] for name in files}),
+        )
+    )
+
+
 def main() -> None:
     results = {key: read(path) for key, path in HISTORICAL.items()}
     streaming = {path: read(path) for path in M3.values()}
@@ -472,7 +669,7 @@ def main() -> None:
         sections.append(
             overhead_table({name: read(path) for name, path in OVERHEAD.items()})
         )
-    sections.append(GPU)
+    sections.append(gpu_m5() if (ROOT / "results/m5/stop-rule.json").exists() else GPU)
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 

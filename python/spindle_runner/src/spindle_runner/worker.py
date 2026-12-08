@@ -90,7 +90,9 @@ class ModelWorker:
                 weight.device,
                 dimensions=(cfg.kv_num_blocks, cfg.kv_block_size),
             )
-            self.model_runner = PagedModelRunner(model, pool)
+            self.model_runner = PagedModelRunner(
+                model, pool, attention=cfg.attention, cuda_graphs=cfg.cuda_graphs
+            )
 
     def prepare(self, body: Any) -> dict:
         req = parse_chat_request(body)

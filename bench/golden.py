@@ -71,8 +71,12 @@ def load_prompts() -> list[dict]:
     return [json.loads(line) for line in text.splitlines() if line]
 
 
-def hf_reference(path: Path, eos: list[int]):
-    reference = AutoModelForCausalLM.from_pretrained(path, dtype=torch.float32).eval()
+def hf_reference(
+    path: Path, eos: list[int], dtype: torch.dtype = torch.float32, device: str = "cpu"
+):
+    reference = (
+        AutoModelForCausalLM.from_pretrained(path, dtype=dtype).to(device).eval()
+    )
     reference.generation_config = GenerationConfig(
         do_sample=False,
         max_new_tokens=MAX_NEW_TOKENS,
@@ -84,7 +88,7 @@ def hf_reference(path: Path, eos: list[int]):
 
 @torch.inference_mode()
 def hf_generate(reference, ids: list[int]) -> list[int]:
-    t = torch.tensor([ids])
+    t = torch.tensor([ids], device=reference.device)
     return reference.generate(t, attention_mask=torch.ones_like(t))[
         0, len(ids) :
     ].tolist()

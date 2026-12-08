@@ -90,3 +90,14 @@ def test_eos_ids_prefer_generation_config(tmp_path: Path) -> None:
     assert load_eos_token_ids(tmp_path) == frozenset({5})
     (tmp_path / "generation_config.json").write_text(json.dumps({"eos_token_id": [7, 8]}))
     assert load_eos_token_ids(tmp_path) == frozenset({7, 8})
+
+
+@pytest.mark.parametrize("tied", [True, False])
+def test_loader_selects_embedding_or_independent_lm_head(tiny_checkpoint, tied):
+    path = tiny_checkpoint(tied=tied)
+    model = load_model(path)
+    assert (model.head is None) == tied
+    if not tied:
+        expected = load_file(path / "model.safetensors")["lm_head.weight"]
+        assert model.head.weight.equal(expected)
+        assert model.head.weight.data_ptr() != model.embed.weight.data_ptr()

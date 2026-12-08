@@ -56,8 +56,13 @@ jobs:
         run: uv run ruff check .
       - name: ruff format
         run: uv run ruff format --check .
+      - name: Install Linux Triton interpreter
+        run: uv pip install triton==3.9.0
       - name: pytest
-        run: uv run pytest -q
+        run: uv run --no-sync pytest -q
+        env:
+          TRITON_INTERPRET: "1"
+          OMP_NUM_THREADS: "2"
       - name: Validate the Python scheduler fixture
         run: |
           uv run python ../../scripts/gen_scheduler_fixture.py

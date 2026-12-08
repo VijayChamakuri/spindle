@@ -1,0 +1,491 @@
+{
+  "schema_version": 1,
+  "git_sha": "1d9b7bfb297d8c033f18f3b006421228196c2316",
+  "git_dirty": false,
+  "mode": "gpu",
+  "gpu": "NVIDIA RTX A6000",
+  "driver": "580.105.08",
+  "cuda": "13.2",
+  "torch": "2.15.0+cu132",
+  "triton": "3.9.0",
+  "host": "Linux-6.8.0-1064-nvidia-x86_64-with-glibc2.35",
+  "gpu_memory": "46068 MiB",
+  "command": "bash scripts/gpu_m5.sh",
+  "stage_command": "/home/ubuntu/spindle/results/tmp/m5-gpu/venv/bin/python bench/m5.py kernel-bench /home/ubuntu/spindle/results/m5/kernel-bench-gpu.json --model Qwen/Qwen2.5-7B-Instruct --dtype bfloat16 --revision a09a35458c702b33eeacc393d103063234e8bc28 --flashinfer-result /home/ubuntu/spindle/results/m5/flashinfer-install.json",
+  "model": {
+    "name": "Qwen/Qwen2.5-7B-Instruct",
+    "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "dtype": "bfloat16"
+  },
+  "cases": [
+    {
+      "batch": 1,
+      "context": 512,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.03648853302001953,
+        "min_ms": 0.035259731610616046,
+        "max_ms": 0.037205334504445395,
+        "samples_ms": [
+          0.037205334504445395,
+          0.036625067392985024,
+          0.035259731610616046,
+          0.03648853302001953,
+          0.035259731610616046
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.03798720041910807,
+        "min_ms": 0.037922132015228274,
+        "max_ms": 0.039833601315816244,
+        "samples_ms": [
+          0.03829760154088338,
+          0.037954131762186684,
+          0.037922132015228274,
+          0.03798720041910807,
+          0.039833601315816244
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 1.0410722842232736
+      }
+    },
+    {
+      "batch": 1,
+      "context": 2048,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.08482133547465007,
+        "min_ms": 0.0833194653193156,
+        "max_ms": 0.08485546906789145,
+        "samples_ms": [
+          0.0833194653193156,
+          0.08485546906789145,
+          0.08485546906789145,
+          0.08482133547465007,
+          0.08482133547465007
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.03857066631317139,
+        "min_ms": 0.03843413194020589,
+        "max_ms": 0.040550398826599124,
+        "samples_ms": [
+          0.0392192006111145,
+          0.03843413194020589,
+          0.03857066631317139,
+          0.040550398826599124,
+          0.03846826553344727
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.45472835457417105
+      }
+    },
+    {
+      "batch": 1,
+      "context": 8192,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.47196159362792967,
+        "min_ms": 0.46933333079020184,
+        "max_ms": 0.47571306228637694,
+        "samples_ms": [
+          0.46933333079020184,
+          0.47571306228637694,
+          0.4720981280008952,
+          0.4716853459676107,
+          0.47196159362792967
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.043622398376464845,
+        "min_ms": 0.042530135313669844,
+        "max_ms": 0.04508693218231201,
+        "samples_ms": [
+          0.042530135313669844,
+          0.04396373430887858,
+          0.04508693218231201,
+          0.043212799231211345,
+          0.043622398376464845
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.09242785634556211
+      }
+    },
+    {
+      "batch": 8,
+      "context": 512,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.040140799681345624,
+        "min_ms": 0.0400383989016215,
+        "max_ms": 0.04102826515833537,
+        "samples_ms": [
+          0.040140799681345624,
+          0.040140799681345624,
+          0.0400383989016215,
+          0.04102826515833537,
+          0.040106666088104245
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.03863893349965413,
+        "min_ms": 0.03805866638819377,
+        "max_ms": 0.040345601240793866,
+        "samples_ms": [
+          0.040345601240793866,
+          0.039765334129333495,
+          0.03863893349965413,
+          0.03843413194020589,
+          0.03805866638819377
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.9625850457984412
+      }
+    },
+    {
+      "batch": 8,
+      "context": 2048,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.13837653795878094,
+        "min_ms": 0.13810240427652995,
+        "max_ms": 0.1411754608154297,
+        "samples_ms": [
+          0.1411754608154297,
+          0.13837653795878094,
+          0.13834239641825358,
+          0.13810240427652995,
+          0.13844265937805175
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.06567253271738688,
+        "min_ms": 0.06420480012893677,
+        "max_ms": 0.06621866623560588,
+        "samples_ms": [
+          0.06420480012893677,
+          0.06526293357213338,
+          0.06567253271738688,
+          0.06604799826939901,
+          0.06621866623560588
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.4745929742580289
+      }
+    },
+    {
+      "batch": 8,
+      "context": 8192,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.573201052347819,
+        "min_ms": 0.5363370895385742,
+        "max_ms": 0.5756245295206706,
+        "samples_ms": [
+          0.5421397527058919,
+          0.5363370895385742,
+          0.574395751953125,
+          0.5756245295206706,
+          0.573201052347819
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.22421760559082032,
+        "min_ms": 0.22326614061991373,
+        "max_ms": 0.22449493408203125,
+        "samples_ms": [
+          0.22326614061991373,
+          0.2244906743367513,
+          0.22421760559082032,
+          0.22449493408203125,
+          0.22418773969014485
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.3911674702487546
+      }
+    },
+    {
+      "batch": 32,
+      "context": 512,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.1179306666056315,
+        "min_ms": 0.11758933067321778,
+        "max_ms": 0.11929279963175456,
+        "samples_ms": [
+          0.1179306666056315,
+          0.118067200978597,
+          0.11929279963175456,
+          0.11758933067321778,
+          0.11775999863942464
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.06379520098368327,
+        "min_ms": 0.062190934022267656,
+        "max_ms": 0.06447786490122477,
+        "samples_ms": [
+          0.062190934022267656,
+          0.06328426599502564,
+          0.06379520098368327,
+          0.06444373528162638,
+          0.06447786490122477
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.5409551461030823
+      }
+    },
+    {
+      "batch": 32,
+      "context": 2048,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.5207722663879395,
+        "min_ms": 0.4610015869140625,
+        "max_ms": 0.5251413345336914,
+        "samples_ms": [
+          0.46291627883911135,
+          0.4610015869140625,
+          0.5251413345336914,
+          0.5207722663879395,
+          0.5222058614095052
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.23354026476542156,
+        "min_ms": 0.23258454004923504,
+        "max_ms": 0.23367679913838704,
+        "samples_ms": [
+          0.23258454004923504,
+          0.23367679913838704,
+          0.23354026476542156,
+          0.23360853195190429,
+          0.2333013375600179
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.4484498884421202
+      }
+    },
+    {
+      "batch": 32,
+      "context": 8192,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 2.0592618306477863,
+        "min_ms": 1.9617450714111329,
+        "max_ms": 2.0800853729248048,
+        "samples_ms": [
+          1.9617450714111329,
+          2.0800853729248048,
+          2.0520586649576824,
+          2.0592618306477863,
+          2.064349873860677
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.857156244913737,
+        "min_ms": 0.856883176167806,
+        "max_ms": 0.8580117543538411,
+        "samples_ms": [
+          0.857156244913737,
+          0.8580117543538411,
+          0.8573269526163737,
+          0.8570538838704427,
+          0.856883176167806
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.4162444193141285
+      }
+    },
+    {
+      "batch": 64,
+      "context": 512,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.20418559710184733,
+        "min_ms": 0.2035711924235026,
+        "max_ms": 0.23592960039774577,
+        "samples_ms": [
+          0.2039807955423991,
+          0.20630186398824055,
+          0.2035711924235026,
+          0.20418559710184733,
+          0.23592960039774577
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.13649919827779133,
+        "min_ms": 0.13581652641296388,
+        "max_ms": 0.1386496067047119,
+        "samples_ms": [
+          0.13581652641296388,
+          0.1386496067047119,
+          0.13666987419128418,
+          0.13649919827779133,
+          0.13608959515889485
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.6685055176037017
+      }
+    },
+    {
+      "batch": 64,
+      "context": 2048,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 0.9831082661946614,
+        "min_ms": 0.8930986404418946,
+        "max_ms": 0.986248524983724,
+        "samples_ms": [
+          0.8930986404418946,
+          0.9831082661946614,
+          0.986248524983724,
+          0.9840298970540364,
+          0.9814709345499675
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 0.49605973561604816,
+        "min_ms": 0.48667306900024415,
+        "max_ms": 0.5024767875671386,
+        "samples_ms": [
+          0.5024767875671386,
+          0.5003605206807454,
+          0.49605973561604816,
+          0.4906325340270996,
+          0.48667306900024415
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.5045830176325924
+      }
+    },
+    {
+      "batch": 64,
+      "context": 8192,
+      "flashinfer": {
+        "status": "not run",
+        "error": "[Errno 2] No such file or directory: 'ninja'"
+      },
+      "spindle": {
+        "status": "ok",
+        "median_ms": 6.379588317871094,
+        "min_ms": 6.333062235514323,
+        "max_ms": 6.447274780273437,
+        "samples_ms": [
+          6.3963475545247395,
+          6.333062235514323,
+          6.379588317871094,
+          6.447274780273437,
+          6.368426513671875
+        ],
+        "iterations_per_run": 30
+      },
+      "sdpa_flash": {
+        "status": "ok",
+        "median_ms": 1.9060394287109375,
+        "min_ms": 1.8999295552571616,
+        "max_ms": 1.9119093577067057,
+        "samples_ms": [
+          1.8999295552571616,
+          1.9119093577067057,
+          1.9060394287109375,
+          1.9065172831217447,
+          1.905731201171875
+        ],
+        "iterations_per_run": 30
+      },
+      "speedup": {
+        "sdpa_flash": 0.2987715403784854
+      }
+    }
+  ],
+  "status": "ok"
+}
