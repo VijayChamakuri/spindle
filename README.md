@@ -4,11 +4,15 @@ Spindle is a from-scratch LLM serving engine: a Rust scheduler and paged KV-cach
 
 ## Status
 
-**M5 (Triton paged decode and CUDA graphs).** The Python worker and standalone
-runner use Triton for decode on CUDA and retain the PyTorch path on CPU. The
-first NVIDIA RTX A6000 run passed the CUDA kernel grid and the FP32 golden.
-The Rust gateway missed the throughput stop rule against standalone Python.
-[A6000 benchmarks](BENCHMARKS.md#m5-gpu-nvidia-rtx-a6000) · [ADR 0007](docs/adr/0007-triton-paged-decode.md)
+**M6 (prefix caching, chunked prefill, and recompute preemption).** The Rust
+gateway shares full KV prefix blocks, spends the step budget on decodes first,
+and rebuilds preempted sequences under KV pressure. The Mac goldens (512- and
+16-token chunks) and c16 throughput checks passed. The pinned Qwen FP32 chunk
+logit check missed its tolerance.
+[Mac benchmarks](BENCHMARKS.md#m6-mac-mac-cpu-apple-m2-float32) · [ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md)
+
+M5 added Triton paged decode and CUDA graphs for CUDA.
+[A6000 benchmarks](BENCHMARKS.md#m5-gpu-nvidia-rtx-a6000)
 
 ## Architecture
 
@@ -20,7 +24,7 @@ flowchart LR
     bench --> hf["Serial Hugging Face baseline"]
 
     subgraph rust["Rust gateway · 127.0.0.1:8801"]
-        gateway["Chat API and SSE"] --> scheduler["FIFO continuous batching"]
+        gateway["Chat API and SSE"] --> scheduler["Decode-first continuous batching"]
         scheduler --> allocator["KV block allocator"]
     end
 
@@ -78,12 +82,16 @@ curl -fsS http://127.0.0.1:8801/metrics
 
 The fake provider is deterministic and needs no weights. Set
 `SPINDLE_PROVIDERS=local` on the worker to serve the pinned Qwen checkpoint,
-then use `Qwen/Qwen2.5-0.5B-Instruct` as the API model name. After starting
-the local worker and the gateway, check its greedy token IDs against the
-frozen Hugging Face reference.
+then use `Qwen/Qwen2.5-0.5B-Instruct` as the API model name. The gateway
+defaults to prefix caching and a 512-token step budget. Set
+`SPINDLE_PREFIX_CACHE=0` to disable prefix reuse or `SPINDLE_PREFILL_CHUNK=0` to
+remove the budget.
+
+With the gateway and worker stopped, run the Mac FP32 golden, forced
+preemption and logit checks, and the M6 latency sweep in one session.
 
 ```sh
-uv run --project python/spindle_runner python bench/golden.py --gateway
+uv run --project python/spindle_runner python bench/m6.py
 ```
 
 The default `SPINDLE_RUNNER_MODE=standalone` runs the Python scheduler and chat
