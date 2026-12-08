@@ -12,6 +12,7 @@ Full tables, spreads, and raw JSON links live in [BENCHMARKS.md](BENCHMARKS.md).
 | Prefix cache (c16 shared prefix) | TTFT p50 `3613.59 -> 646.70` ms (`100.0%` req / `98.3%` tok hit) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16, `7dd46c6` | [M9 extras](BENCHMARKS.md#spindle-7b-extras) |
 | Paged KV memory waste (c16) | `9.4%` paged vs `26.3%` contiguous | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16, `7dd46c6` | [M9 extras](BENCHMARKS.md#spindle-7b-extras) |
 | Greedy golden (0.5B) | `20/20` prompts (`861/861` tokens) vs HF reference | NVIDIA A10 24 GB, Qwen2.5-0.5B-Instruct, fp32, `7dd46c6` | [M9 goldens](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
+| Sampling vs greedy (c8) | `0.647x` (`26.73` vs `41.33` tok/s, temperature 0.7, top_p 0.9), missed `0.90x` | Mac CPU (Apple M2), Qwen2.5-0.5B-Instruct, fp32, `0cba6c0` | [M10 Mac](BENCHMARKS.md#m10-mac-sampling-mac-cpu-apple-m2-float32) |
 | Multi-LoRA hot swap & API fuzzing | `0` dropped requests at c8 (`3.14 / 1.28` ms load/unload); `20,000` fuzz iterations, `0` crashes | Mac CPU (Apple M2), Qwen2.5-0.5B-Instruct fp32 / `spindle-fake`, `47bf1cf` | [M8 Mac](BENCHMARKS.md#m8-mac-mac-cpu-apple-m2-float32) |
 
 ## Architecture
@@ -52,7 +53,7 @@ flowchart LR
 
 Implementation notes:
 - Tokenization, grammar-mask compilation, and sampling run in the separate Python worker (`127.0.0.1:8802`); the Rust gateway (`127.0.0.1:8801`) calls it over loopback HTTP (`POST /prepare`, `POST /step`) and streams SSE from the returned deltas.
-- Decoding is greedy only (`temperature` 0 or omitted, `top_p` 1 or omitted); speculative decoding supports both `ngram` and `draft` (`DraftModelDrafter`), with published benchmarks using `ngram` (K=4).
+- `temperature` 0 or omitted is greedy; sampled requests skip speculative drafting, which supports both `ngram` and `draft` (`DraftModelDrafter`), with published benchmarks using `ngram` (K=4).
 - Prefill uses PyTorch gather-and-pad attention while Triton paged decode and CUDA graphs accelerate CUDA decode only; preemption recomputes evicted sequences and CPU KV swap is not implemented.
 
 ## What's inside
@@ -62,6 +63,7 @@ Implementation notes:
 - Radix-tree prefix cache with LRU idle-leaf eviction ([ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md))
 - Decode-first chunked prefill under a configurable token budget ([ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md))
 - Recompute preemption and client-disconnect cancellation ([ADR 0008](docs/adr/0008-m6-prefix-cache-and-preemption.md))
+- Temperature, top-p, and seeded sampling with a per-request generator ([ADR 0013](docs/adr/0013-m10-sampling.md))
 - Greedy speculative decoding (`ngram` and `draft`, K=4) with KV rollback ([ADR 0009](docs/adr/0009-m7-speculative-quant-constrained.md))
 - Weight-only `int8` (per-channel) and `int4` (group-128) quantization ([ADR 0009](docs/adr/0009-m7-speculative-quant-constrained.md))
 - JSON-schema constrained decoding via lazy per-state vocab masks ([ADR 0009](docs/adr/0009-m7-speculative-quant-constrained.md))
@@ -104,7 +106,8 @@ Omit `SPINDLE_PROVIDERS=local` to use the deterministic `spindle-fake` model wit
 - **Triton decode kernel (A10 24 GB, `7dd46c6`):** Slower than PyTorch SDPA flash in `12/12` cases and slower than FlashInfer in `11/12` cases (faster only at batch 1, context 512: `0.0269` vs `0.0287` ms). On M5 A6000 it lost `11/12` cases vs SDPA and FlashInfer could not run without `ninja`.
 - **M9 flamegraphs (`7dd46c6`):** `worker-pyspy.svg` and `gateway-flamegraph.svg` were not written (`null`); only `torch.profiler` top-20 CUDA kernels were captured.
 - **Other recorded misses:** Rust gateway missed the `0.95x` standalone-Python floor on M4 Mac CPU (c8 `0.815x`, c16 `0.911x`) and M5 A6000 (c1–c16 `0.926x`–`0.941x`); M6 Mac FP32 chunked-prefill extend logit error (`8.04e-4` at chunk 1) exceeded its `1e-4` limit; `ngram` speculative lost at c1 on Mac (`0.962x`) and c8 on A10 (`0.975x`); M9 `convert-gguf` overlapped on CPU with `extras-kv-prefix-chunk`.
-- **Feature scope:** Qwen2 models only; greedy decoding only (`temperature=0`, `top_p=1`); no CPU KV swap (preemption recomputes); multi-LoRA requires `SPINDLE_SPECULATIVE=off` and `SPINDLE_WEIGHTS=fp32`.
+- **Sampling (Mac CPU, 0.5B fp32, `0cba6c0`):** c8 sampled throughput was `0.647x` greedy, missing the `0.90x` target; sampled requests get no speculative draft; standalone mode stays greedy.
+- **Feature scope:** Qwen2 models only; no CPU KV swap (preemption recomputes); multi-LoRA requires `SPINDLE_SPECULATIVE=off` and `SPINDLE_WEIGHTS=fp32`.
 
 ## License
 

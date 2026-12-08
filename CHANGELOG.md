@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.0]
+
+- **Sampling (M10):** `/v1/chat/completions` accepts `temperature` (0 to 2), `top_p` (greater than 0, at most 1), and an integer `seed`, with a per-request `torch.Generator` in the worker. Greedy stays the default and is unchanged: Mac CPU (Apple M2, 0.5B fp32, `0cba6c0`) golden `20/20` (`861` tokens). Constrained decoding masks first, then samples. Sampled requests get no speculative draft. **Miss:** c8 sampled throughput `26.73` vs greedy `41.33` tok/s, `0.647x` against a `0.90x` target. [ADR 0013](docs/adr/0013-m10-sampling.md) · [M10 Mac](BENCHMARKS.md#m10-mac-sampling-mac-cpu-apple-m2-float32)
+
 ## [0.1.0]
 
 ### Core engine
@@ -13,7 +17,7 @@
 - **Multi-LoRA hot swap, tool calling, and embeddings (M8):** added runtime PEFT LoRA loading/unloading (`POST /v1/adapters`, `DELETE /v1/adapters/NAME`) with adapter-isolated prefix caching and drain-on-unload, OpenAI tool calling (`auto`, `none`, `required`, named), and `/v1/embeddings`. Mac CPU (Apple M2, 0.5B fp32, `47bf1cf`): both test LoRA adapters matched merged HF `20/20` with mixed-batch parity; c8 hot swap dropped `0` requests (load/unload medians `3.14 / 1.28` ms; c8 throughput `38.82` base, `36.49` 1-adapter `0.940x`, `41.72` 4-adapter `1.075x`); `8/8` tool cases passed; embeddings matched HF with `0.00e+00` max abs diff. [ADR 0010](docs/adr/0010-m8-lora-tools-fuzz.md) · [M8 Mac](BENCHMARKS.md#m8-mac-mac-cpu-apple-m2-float32)
 
 ### API and operations
-- **OpenAI-compatible gateway and observability (M0, M3, M4):** Rust axum gateway on `127.0.0.1:8801` serving `/v1/chat/completions` (JSON and SSE streaming), `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/v1/adapters`, `/healthz`, and `/metrics`, plus Docker Compose Prometheus (`9092`) and provisioned Grafana (`3400`) dashboard. [ADR 0001](docs/adr/0001-stack-ports-layout.md) · [ADR 0005](docs/adr/0005-m3-streaming-metrics-latency.md)
+- **OpenAI-compatible gateway and observability (M0, M3, M4):** Rust axum gateway on `127.0.0.1:8801` serving `/v1/chat/completions` (JSON and SSE streaming), `/v1/embeddings`, `/v1/models`, `/v1/adapters`, `/healthz`, and `/metrics`, plus Docker Compose Prometheus (`9092`) and provisioned Grafana (`3400`) dashboard. [ADR 0001](docs/adr/0001-stack-ports-layout.md) · [ADR 0005](docs/adr/0005-m3-streaming-metrics-latency.md)
 - **API fuzzing and graceful shutdown (M8):** seeded structure-aware `proptest` fuzzer (`fuzz/corpus/`) completed `20,000` iterations on `spindle-fake` in `12.26` s with `0` crashes; `SIGTERM` drain rejected new requests with HTTP `503`, finished the in-flight 16-token stream in `2075.8` ms, and exited `0`. [ADR 0010](docs/adr/0010-m8-lora-tools-fuzz.md)
 
 ### Benchmarks and tooling

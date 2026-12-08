@@ -223,3 +223,23 @@ def test_embeddings_match_hf_reference() -> None:
             vec = torch.tensor(got["data"][i]["embedding"], dtype=torch.float32)
             max_diff = max(max_diff, float((vec - ref).abs().max().item()))
     assert max_diff < 1e-4, f"embedding max abs diff {max_diff} >= 1e-4"
+
+
+def test_gateway_sampling(fake_gateway: str) -> None:
+    def ids(**params) -> httpx.Response:
+        body = {"model": "spindle-fake", "messages": [{"role": "user", "content": "hi"}]}
+        return client.post(
+            f"{fake_gateway}/v1/chat/completions",
+            headers={"x-spindle-token-ids": "1"},
+            json={**body, "max_tokens": 8, **params},
+        )
+
+    with httpx.Client(trust_env=False, timeout=10) as client:
+        greedy = ids().json()["spindle_token_ids"]
+        seeded = ids(temperature=1.5, top_p=0.95, seed=5).json()["spindle_token_ids"]
+        assert ids(temperature=0, top_p=0.5).json()["spindle_token_ids"] == greedy
+        assert ids(temperature=1.5, top_p=0.95, seed=5).json()["spindle_token_ids"] == seeded
+        assert seeded != greedy
+        for param, value in (("temperature", 2.5), ("top_p", 0), ("top_p", 1.5), ("seed", 1.5)):
+            r = ids(**{param: value})
+            assert r.status_code == 400 and r.json()["error"]["param"] == param

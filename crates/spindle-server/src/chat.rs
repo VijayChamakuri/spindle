@@ -148,28 +148,24 @@ fn parse_chat(body: &Value) -> Result<ChatOptions, ApiError> {
             ));
         }
     }
-    if !body["temperature"].is_null() {
-        let Some(temperature) = body["temperature"]
+    if !body["temperature"].is_null()
+        && !body["temperature"]
             .as_f64()
-            .filter(|v| (0.0..=2.0).contains(v))
-        else {
-            return Err(ApiError::bad(
-                "temperature",
-                "'temperature' must be a number between 0 and 2",
-            ));
-        };
-        if temperature > 0.0 {
-            return Err(ApiError::bad(
-                "temperature",
-                "only greedy decoding is supported: 'temperature' must be 0 or omitted",
-            ));
-        }
+            .is_some_and(|v| (0.0..=2.0).contains(&v))
+    {
+        return Err(ApiError::bad(
+            "temperature",
+            "'temperature' must be a number between 0 and 2",
+        ));
     }
-    if !body["top_p"].is_null() && body["top_p"].as_f64() != Some(1.0) {
+    if !body["top_p"].is_null() && !body["top_p"].as_f64().is_some_and(|v| v > 0.0 && v <= 1.0) {
         return Err(ApiError::bad(
             "top_p",
-            "only greedy decoding is supported: 'top_p' must be 1 or omitted",
+            "'top_p' must be a number greater than 0 and at most 1",
         ));
+    }
+    if !body["seed"].is_null() && !body["seed"].is_i64() && !body["seed"].is_u64() {
+        return Err(ApiError::bad("seed", "'seed' must be a 64-bit integer"));
     }
     if !body["n"].is_null() && body["n"].as_u64() != Some(1) {
         return Err(ApiError::bad(
@@ -715,5 +711,24 @@ mod tests {
         let (name, start) = extract_forced_header(forced).unwrap();
         assert_eq!(name, "get_weather");
         assert_eq!(&forced[start..], "{\"city\": \"Paris\"}}");
+    }
+
+    #[test]
+    fn validates_sampling_params() {
+        let base = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
+        let with = |key: &str, value: Value| {
+            let mut body = base.clone();
+            body[key] = value;
+            parse_chat(&body)
+                .err()
+                .map(|e| e.body["error"]["param"].clone())
+        };
+        assert!(with("temperature", json!(0.7)).is_none());
+        assert!(with("top_p", json!(0.5)).is_none());
+        assert!(with("seed", json!(-3)).is_none());
+        assert_eq!(with("temperature", json!(2.5)), Some(json!("temperature")));
+        assert_eq!(with("top_p", json!(0)), Some(json!("top_p")));
+        assert_eq!(with("top_p", json!(1.5)), Some(json!("top_p")));
+        assert_eq!(with("seed", json!(1.5)), Some(json!("seed")));
     }
 }

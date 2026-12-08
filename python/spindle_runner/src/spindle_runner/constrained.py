@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -471,9 +472,14 @@ class ConstraintState:
     def clone(self) -> ConstraintState:
         return ConstraintState(self.masker, self.state, self.done)
 
-    def pick_token(self, logits: torch.Tensor, remaining: int) -> int:
+    def pick_token(
+        self,
+        logits: torch.Tensor,
+        remaining: int,
+        choose: Callable[[torch.Tensor], int] = lambda x: int(x.argmax()),
+    ) -> int:
         all_ids, transitions = self.masker.allowed_for(self.state)
-        best = int(all_ids[int(logits[all_ids].argmax().item())].item())
+        best = int(all_ids[choose(logits[all_ids])].item())
         if best in self.masker.vocab.eos_set:
             return best
         piece = self.masker.vocab.pieces[best]
@@ -489,7 +495,7 @@ class ConstraintState:
             min_d = min(0 if ns == -1 else dist[ns] for _, ns in transitions)
             fit = [tid for tid, ns in transitions if (0 if ns == -1 else dist[ns]) == min_d]
         fit_t = torch.tensor(fit, dtype=torch.long, device=logits.device)
-        return int(fit_t[int(logits[fit_t].argmax().item())].item())
+        return int(fit_t[choose(logits[fit_t])].item())
 
     def advance(self, token: int) -> bool:
         if token in self.masker.vocab.eos_set:

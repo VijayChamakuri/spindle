@@ -64,6 +64,7 @@ struct Caller {
     tool_schemas: Option<Vec<Value>>,
     adapter: Option<String>,
     ignore_eos: bool,
+    sampling: Option<Value>,
 }
 
 struct AdapterState {
@@ -190,6 +191,7 @@ impl Engine {
                 tool_schemas: prepared.tool_schemas,
                 adapter: prepared.adapter,
                 ignore_eos: prepared.ignore_eos,
+                sampling: prepared.sampling,
             },
             accepted,
         };
@@ -417,14 +419,15 @@ impl Owner {
                 if let Some(enqueued) = caller.enqueued.take() {
                     self.metrics.queue.observe(enqueued.elapsed().as_secs_f64());
                 }
-                let (stop, json_schema, tool_schemas) = if entry.sample {
+                let (stop, json_schema, tool_schemas, sampling) = if entry.sample {
                     (
                         std::mem::take(&mut caller.stop),
                         caller.json_schema.take(),
                         caller.tool_schemas.take(),
+                        caller.sampling.take(),
                     )
                 } else {
-                    (Vec::new(), None, None)
+                    (Vec::new(), None, None, None)
                 };
                 ExtendEntry {
                     input: entry,
@@ -433,6 +436,7 @@ impl Owner {
                     tool_schemas,
                     adapter: caller.adapter.clone(),
                     ignore_eos: caller.ignore_eos,
+                    sampling,
                 }
             })
             .collect();

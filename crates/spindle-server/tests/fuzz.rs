@@ -67,9 +67,25 @@ fn send_strategy(adapter_dir: Option<String>) -> BoxedStrategy<FuzzCase> {
         Just(json!(0)),
         Just(json!(0.0)),
         Just(json!(0.7)),
+        Just(json!(2)),
         Just(json!(-1)),
         Just(json!(3.5)),
         Just(json!("hot")),
+    ];
+    let top_p = prop_oneof![
+        Just(Value::Null),
+        Just(json!(0.9)),
+        Just(json!(1)),
+        Just(json!(0)),
+        Just(json!(1.5)),
+    ];
+    let seed = prop_oneof![
+        Just(Value::Null),
+        Just(json!(1)),
+        Just(json!(-7)),
+        Just(json!(u64::MAX)),
+        Just(json!(1.5)),
+        Just(json!("1")),
     ];
     let max_tok = prop_oneof![
         Just(Value::Null),
@@ -94,17 +110,25 @@ fn send_strategy(adapter_dir: Option<String>) -> BoxedStrategy<FuzzCase> {
         Just(json!("yes"))
     ];
 
-    let chat_case = (model.clone(), messages, temp, max_tok, stop, stream).prop_map(
-        |(m, msgs, t, mt, st, s)| FuzzCase {
+    let chat_case = (
+        model.clone(),
+        messages,
+        temp,
+        top_p,
+        seed,
+        max_tok,
+        stop,
+        stream,
+    )
+        .prop_map(|(m, msgs, t, tp, sd, mt, st, s)| FuzzCase {
             method: "POST".into(),
             path: "/v1/chat/completions".into(),
             body: Some(json!({
-                "model": m, "messages": msgs, "temperature": t,
+                "model": m, "messages": msgs, "temperature": t, "top_p": tp, "seed": sd,
                 "max_tokens": mt, "stop": st, "stream": s
             })),
             body_raw: None,
-        },
-    );
+        });
 
     let tool_param_schema = prop_oneof![
         Just(

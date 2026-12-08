@@ -51,6 +51,8 @@ pub(crate) struct Prepared {
     pub adapter: Option<String>,
     #[serde(default)]
     pub ignore_eos: bool,
+    #[serde(default)]
+    pub sampling: Option<Value>,
 }
 
 pub(crate) enum PrepareError {
@@ -71,6 +73,8 @@ pub(crate) struct ExtendEntry {
     pub adapter: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ignore_eos: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sampling: Option<Value>,
 }
 
 #[derive(Serialize)]

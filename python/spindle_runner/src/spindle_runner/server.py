@@ -97,6 +97,7 @@ class ChatRequest:
     tool_choice: str | dict[str, Any] = "none"
     tool_schemas: list[dict[str, Any]] | None = None
     ignore_eos: bool = False
+    sampling: dict[str, Any] | None = None
 
 
 def _is_number(v: Any) -> bool:
@@ -292,18 +293,17 @@ def parse_chat_request(body: Any) -> ChatRequest:
             parsed.append({"role": role, "content": content})
 
     temperature = body.get("temperature")
-    if temperature is not None:
-        if not _is_number(temperature) or not 0 <= temperature <= 2:
-            raise _bad("temperature", "'temperature' must be a number between 0 and 2")
-        if temperature > 0:
-            raise _bad(
-                "temperature",
-                "only greedy decoding is supported: 'temperature' must be 0 or omitted",
-            )
-
+    if temperature is not None and (not _is_number(temperature) or not 0 <= temperature <= 2):
+        raise _bad("temperature", "'temperature' must be a number between 0 and 2")
     top_p = body.get("top_p")
-    if top_p is not None and (not _is_number(top_p) or top_p != 1):
-        raise _bad("top_p", "only greedy decoding is supported: 'top_p' must be 1 or omitted")
+    if top_p is not None and (not _is_number(top_p) or not 0 < top_p <= 1):
+        raise _bad("top_p", "'top_p' must be a number greater than 0 and at most 1")
+    seed = body.get("seed")
+    if seed is not None and (type(seed) is not int or not -(2**63) <= seed < 2**64):
+        raise _bad("seed", "'seed' must be a 64-bit integer")
+    sampling = (
+        {"temperature": temperature, "top_p": top_p or 1, "seed": seed} if temperature else None
+    )
 
     n = body.get("n")
     if n is not None and (not isinstance(n, int) or isinstance(n, bool) or n != 1):
@@ -372,6 +372,7 @@ def parse_chat_request(body: Any) -> ChatRequest:
         tool_mode,
         tool_schemas,
         ignore_eos is True,
+        sampling,
     )
 
 
@@ -544,6 +545,8 @@ def create_app(served: ServedModel) -> FastAPI:
         except ValueError as err:
             raise _bad("body", "request body must be valid JSON") from err
         req = parse_chat_request(body)
+        if req.sampling is not None:
+            raise _bad("temperature", "'temperature' above 0 requires SPINDLE_RUNNER_MODE=worker")
         prompt_ids, max_new = prepare_chat(
             req, served.name, served.tokenizer, served.max_new_tokens, served.max_context
         )
