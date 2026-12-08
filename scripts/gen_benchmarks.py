@@ -1042,6 +1042,39 @@ def mac_m8(sources: dict) -> str:
     )
 
 
+def mac_m10(result: dict) -> str:
+    ratio = value(result, "sampled_vs_greedy_c8")
+    rows = [
+        (
+            "Greedy (`temperature` 0)",
+            with_spread(result, "greedy_throughput_c8"),
+            "1.000x",
+        ),
+        (
+            "Sampled (`temperature` 0.7, `top_p` 0.9, `seed` 1)",
+            with_spread(result, "sampled_throughput_c8"),
+            f"{ratio:.3f}x",
+        ),
+    ]
+    return "\n\n".join(
+        (
+            f"## M10 Mac sampling ({mac_label(result)})",
+            (
+                f"**{'Passed' if result['checks']['ratio_pass'] else 'Miss'}.** Stop rule: "
+                f"{result['stop_rule']}; measured {ratio:.3f}x on `spindle-rust` at "
+                f"`{result['git_sha'][:7]}` (clean tree: `{not result['git_dirty']}`) with "
+                f"{result['warmup_rounds']} warmup and {result['runs']} measured runs per mode at "
+                f"c8 ({result['settings']['max_new_tokens']}-token cap), modes alternated per "
+                "round. Greedy golden in the same session matched "
+                f"{int(value(result, 'golden_prompts_matched'))}/20 prompts "
+                f"({int(value(result, 'golden_tokens_compared'))} tokens)."
+            ),
+            table(("Mode", "Output tokens/s", "Ratio vs greedy"), rows),
+            commands({"results/m10/sampling-mac.json": result}),
+        )
+    )
+
+
 def gpu_m9(root: Path = ROOT) -> str:
     def load_opt(rel: str) -> dict | None:
         p = root / rel
@@ -1434,6 +1467,8 @@ def main() -> None:
         ROOT / "results/m9/comparison.json"
     ).exists():
         sections.append(gpu_m9())
+    if (ROOT / "results/m10/sampling-mac.json").exists():
+        sections.append(mac_m10(read("results/m10/sampling-mac.json")))
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 

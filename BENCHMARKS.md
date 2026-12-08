@@ -475,3 +475,16 @@ Commands from the repository root and their output files.
 - [extras-speculative](results/m9/extras-speculative.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file
 - [kernel-bench-gpu](results/m9/kernel-bench-gpu.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file
 - [profile-spindle](results/m9/profile-spindle.json) · `bash scripts/gpu_m9.sh` · raw samples are in the same file
+
+## M10 Mac sampling (Mac CPU, Apple M2, float32)
+
+**Miss.** Stop rule: median sampled c8 tokens/s >= 0.9 x median greedy; measured 0.647x on `spindle-rust` at `0cba6c0` (clean tree: `True`) with 1 warmup and 3 measured runs per mode at c8 (64-token cap), modes alternated per round. Greedy golden in the same session matched 20/20 prompts (861 tokens).
+
+| Mode | Output tokens/s | Ratio vs greedy |
+| --- | --- | --- |
+| Greedy (`temperature` 0) | 41.33 (37.78 / 48.82) | 1.000x |
+| Sampled (`temperature` 0.7, `top_p` 0.9, `seed` 1) | 26.73 (26.13 / 27.20) | 0.647x |
+
+Commands from the repository root and their output files.
+
+- [sampling-mac](results/m10/sampling-mac.json) · `uv run --project python/spindle_runner python bench/m10.py` · raw samples are in the same file
