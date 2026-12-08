@@ -24,6 +24,7 @@ from spindle_runner.tokenizer import HFTokenizer
 
 OUT = Path("results/m6")
 BASE = "fb96c54505fe44191c7d4608a28047d37a2ecff5"
+ORIGINAL_RESULTS = "a6d84b39285f7cfe85de6191922fc1c83ec3045d"
 LEVELS = (1, 8, 16)
 RUNS = 3
 BLOCK_SIZE = 16
@@ -47,6 +48,13 @@ ENV = {
 }
 ALL_ON = {"prefix_cache": True, "prefill_chunk": 512, "recompute_preemption": True}
 ALL_OFF = {"prefix_cache": False, "prefill_chunk": 0, "recompute_preemption": False}
+COUNTERS = (
+    "admissions",
+    "prefix_hits",
+    "prompt_tokens",
+    "cached_prompt_tokens",
+    "preemptions",
+)
 
 
 def stamp() -> dict:
@@ -105,25 +113,20 @@ async def serve(mode, flags, blocks=DEFAULT_BLOCKS, baseline=None):
 
 async def counters(client):
     metrics = (await client.get("/metrics")).raise_for_status().text
+    names = {f"spindle_gateway_{name}_total": name for name in COUNTERS}
     values = dict(
-        line.split()
+        line.split(maxsplit=1)
         for line in metrics.splitlines()
-        if line.startswith(
-            (
-                "spindle_gateway_admissions_total ",
-                "spindle_gateway_prefix_hits_total ",
-                "spindle_gateway_preemptions_total ",
-            )
-        )
+        if line.partition(" ")[0] in names
     )
-    return {
-        name: int(values.get(f"spindle_gateway_{name}_total", 0))
-        for name in ("admissions", "prefix_hits", "preemptions")
-    }
+    return {name: int(values.get(metric, 0)) for metric, name in names.items()}
 
 
-async def golden(blocks, reference, items):
-    async with serve(f"golden-{blocks}", ALL_ON, blocks) as client:
+async def golden(blocks, reference, items, flags=ALL_ON):
+    assert [row["id"] for row in reference] == [item["id"] for item in items]
+    async with serve(
+        f"golden-{blocks}-{flags['prefill_chunk']}", flags, blocks
+    ) as client:
         before = memory_snapshot()
         rows = await gateway_outputs(client, items, MODEL)
         after = memory_snapshot()
@@ -260,6 +263,40 @@ def read_reference():
     return json.loads(path.read_text("utf-8"))
 
 
+async def golden_chunk16(common):
+    path = OUT / "correctness.json"
+    report = json.loads((_common.REPO / path).read_text("utf-8"))
+    raw_path = Path(report["raw_samples_path"])
+    raw = json.loads((_common.REPO / raw_path).read_text("utf-8"))
+    flags = {**ALL_ON, "prefill_chunk": 16}
+    run = await golden(DEFAULT_BLOCKS, read_reference(), load_prompts(), flags)
+    requests = run["requests"]
+    matched = sum(row["match"] for row in requests)
+    compared = sum(
+        max(len(row["spindle_ids"]), len(row["hf_generate_ids"])) for row in requests
+    )
+    report["checks"]["golden_chunk16"] = (
+        matched == len(requests) == 20 and compared == 861
+    )
+    report["metrics"]["golden_chunk16_prompts_matched"] = _common.single_value(
+        matched, "prompts"
+    )
+    report["metrics"]["golden_chunk16_tokens_compared"] = _common.single_value(
+        compared, "tokens"
+    )
+    report["golden_chunk16_run"] = {
+        **common,
+        "settings": {**report["settings"], **flags},
+        "reference_path": "results/m2/golden-batched-mac-cpu-samples.json",
+    }
+    write_json(raw_path, {**raw, **report, "golden_chunk16": run})
+    write_json(path, report)
+    print(
+        f"golden_chunk16: {matched}/{len(requests)} prompts and {compared} tokens",
+        flush=True,
+    )
+
+
 async def sweep(client, mode, trace):
     items = read_trace(_common.REPO / trace)
     levels = {}
@@ -272,8 +309,12 @@ async def sweep(client, mode, trace):
             row.update({name: after[name] - before[name] for name in before})
             if mode != "all-off":
                 assert row["admissions"] == len(items)
-                row["metrics"]["prefix_hit_rate"] = (
+                assert 0 <= row["cached_prompt_tokens"] <= row["prompt_tokens"]
+                row["metrics"]["prefix_request_hit_rate"] = (
                     row["prefix_hits"] / row["admissions"]
+                )
+                row["metrics"]["prefix_token_hit_rate"] = (
+                    row["cached_prompt_tokens"] / row["prompt_tokens"]
                 )
             for request in row["requests"]:
                 assert (
@@ -289,21 +330,29 @@ async def sweep(client, mode, trace):
     return levels
 
 
-def publish(common, name, trace, data, settings):
+def publish(common, name, trace, data, settings, original=None):
     metrics = {}
     for mode, levels in data.items():
         for level, rows in levels.items():
             for name_in_run in rows["runs"][0]["metrics"]:
                 values = [run["metrics"][name_in_run] for run in rows["runs"]]
                 if all(value is not None for value in values):
-                    unit = {"throughput": "tokens/s", "prefix_hit_rate": "ratio"}.get(
-                        name_in_run, "ms"
+                    unit = (
+                        "ratio"
+                        if name_in_run.endswith("_hit_rate")
+                        else {
+                            "throughput": "tokens/s",
+                        }.get(name_in_run, "ms")
                     )
                     metrics[f"{mode}_{name_in_run}_c{level}"] = _common.spread(
                         values, unit
                     )
     checks = {"published": True}
-    if name == "chunked-prefill":
+    ratio_key = "all_on_to_all_off_throughput_c16"
+    if original is not None:
+        metrics[ratio_key] = original["metrics"][ratio_key]
+        checks = original["checks"]
+    elif name == "chunked-prefill":
         denominator = metrics["all-off_throughput_c16"]["value"]
         ratio = _common.spread(
             [
@@ -312,7 +361,7 @@ def publish(common, name, trace, data, settings):
             ],
             "ratio",
         )
-        metrics["all_on_to_all_off_throughput_c16"] = ratio
+        metrics[ratio_key] = ratio
         checks["throughput_threshold"] = 0.95
         checks["throughput_pass"] = ratio["value"] >= 0.95
     raw = OUT / f"{name}-samples.json"
@@ -337,6 +386,12 @@ def publish(common, name, trace, data, settings):
         "checks": checks,
         "raw_samples_path": raw.as_posix(),
     }
+    if original is not None:
+        report["stop_rule_reference"] = {
+            "results_commit": ORIGINAL_RESULTS,
+            "raw_samples_path": original["raw_samples_path"],
+            **{key: original[key] for key in ("git_sha", "command", "started_at")},
+        }
     write_json(raw, {**report, "samples": data})
     write_json(OUT / f"{name}.json", report)
     return checks
@@ -361,7 +416,23 @@ async def latency(common, baseline, base_sha):
     )
     for name, trace, settings in groups:
         data = {}
+        original = None
         for mode, flags in settings.items():
+            if mode == "all-off" and baseline is None:
+                original = json.loads(
+                    _common.run(
+                        "git", "show", f"{ORIGINAL_RESULTS}:{OUT / (name + '.json')}"
+                    )
+                )
+                samples = json.loads(
+                    _common.run(
+                        "git",
+                        "show",
+                        f"{ORIGINAL_RESULTS}:{original['raw_samples_path']}",
+                    )
+                )
+                data[mode] = samples["samples"][mode]
+                continue
             async with serve(
                 mode, flags, baseline=baseline if mode == "all-off" else None
             ) as client:
@@ -377,30 +448,39 @@ async def latency(common, baseline, base_sha):
                     f"{trace.stem} c{level}: per-request output counts differ; see raw samples",
                     flush=True,
                 )
-        print(f"{name}: {publish(common, name, trace, data, settings)}", flush=True)
+        print(
+            f"{name}: {publish(common, name, trace, data, settings, original)}",
+            flush=True,
+        )
 
 
 def main():
     common = stamp()
     _common.require_clean(common["git_dirty"], allow_dirty=False)
-    if sys.argv[1:]:
-        raise SystemExit("M6 takes no options")
+    refresh = sys.argv[1:] == ["--refresh"]
+    if sys.argv[1:] and not refresh:
+        raise SystemExit("usage: m6.py [--refresh]")
     _common.run(*BUILD)
-    with TemporaryDirectory(prefix="spindle-m6-") as temp:
-        baseline = Path(temp)
-        archive = baseline / "source.tar"
-        _common.run("git", "archive", "--output", str(archive), BASE)
-        with tarfile.open(archive) as source:
-            source.extractall(baseline, filter="data")
-        _common.run(
-            *BUILD,
-            "--manifest-path",
-            str(baseline / "Cargo.toml"),
-            "--target-dir",
-            "target/m6-baseline",
-        )
-        asyncio.run(correctness(common, OUT))
-        asyncio.run(latency(common, baseline, BASE))
+    if refresh:
+        asyncio.run(golden_chunk16(common))
+        asyncio.run(latency(common, None, BASE))
+    else:
+        with TemporaryDirectory(prefix="spindle-m6-") as temp:
+            baseline = Path(temp)
+            archive = baseline / "source.tar"
+            _common.run("git", "archive", "--output", str(archive), BASE)
+            with tarfile.open(archive) as source:
+                source.extractall(baseline, filter="data")
+            _common.run(
+                *BUILD,
+                "--manifest-path",
+                str(baseline / "Cargo.toml"),
+                "--target-dir",
+                "target/m6-baseline",
+            )
+            asyncio.run(correctness(common, OUT))
+            asyncio.run(golden_chunk16(common))
+            asyncio.run(latency(common, baseline, BASE))
     if _common.run("git", "rev-parse", "HEAD") != common["git_sha"]:
         raise SystemExit("HEAD changed during the measurement")
 

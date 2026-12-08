@@ -210,6 +210,10 @@ async def shared_prefix_disconnect(client: httpx.AsyncClient) -> None:
     await wait_metric(client, "running_requests", 0)
     await wait_metric(client, "kv_blocks_in_use", 0)
     assert await metric(client, "kv_shared_references") == 0
+    assert await metric(client, "admissions_total") == 2
+    assert await metric(client, "prefix_hits_total") == 1
+    assert await metric(client, "prompt_tokens_total") == sum(map(len, prompts))
+    assert await metric(client, "cached_prompt_tokens_total") == shared * 16
     cached = await metric(client, "kv_blocks_cached")
     free = await metric(client, "kv_blocks_free")
     assert cached >= shared

@@ -90,9 +90,16 @@ pub struct Scheduler {
     running: Vec<Scheduled>,
     prefix_cache: bool,
     prefill_chunk: usize,
-    admissions: u64,
-    prefix_hits: u64,
-    preemptions: u64,
+    counters: Counters,
+}
+
+#[derive(Default)]
+pub struct Counters {
+    pub admissions: u64,
+    pub prefix_hits: u64,
+    pub prompt_tokens: u64,
+    pub cached_prompt_tokens: u64,
+    pub preemptions: u64,
 }
 
 impl Scheduler {
@@ -114,9 +121,7 @@ impl Scheduler {
             running: Vec::new(),
             prefix_cache,
             prefill_chunk,
-            admissions: 0,
-            prefix_hits: 0,
-            preemptions: 0,
+            counters: Counters::default(),
         })
     }
 
@@ -202,13 +207,13 @@ impl Scheduler {
         self.allocator.clear_cache();
     }
 
-    pub fn counters(&self) -> (u64, u64, u64) {
-        (self.admissions, self.prefix_hits, self.preemptions)
+    pub fn counters(&self) -> &Counters {
+        &self.counters
     }
 
     pub fn plan(&mut self) -> (Vec<Decode>, Vec<Extend>) {
         let mut decode = Vec::new();
-        let preemptions = self.preemptions;
+        let preemptions = self.counters.preemptions;
         let mut index = 0;
         while index < self.running.len() {
             let request = &mut self.running[index];
@@ -224,7 +229,7 @@ impl Scheduler {
                 victim.position = 0;
                 victim.published = 0;
                 self.waiting.push_front(victim);
-                self.preemptions += 1;
+                self.counters.preemptions += 1;
                 continue;
             }
             decode.push(Decode {
@@ -238,7 +243,7 @@ impl Scheduler {
         }
 
         let mut extend = Vec::new();
-        if self.preemptions != preemptions {
+        if self.counters.preemptions != preemptions {
             return (decode, extend);
         }
         let mut budget = if self.prefill_chunk == 0 {
@@ -278,8 +283,10 @@ impl Scheduler {
             }
             let mut request = self.waiting.pop_front().unwrap();
             if !request.admitted {
-                self.admissions += 1;
-                self.prefix_hits += u64::from(position != 0);
+                self.counters.admissions += 1;
+                self.counters.prefix_hits += u64::from(position != 0);
+                self.counters.prompt_tokens += request.prompt_len as u64;
+                self.counters.cached_prompt_tokens += position as u64;
                 request.admitted = true;
             }
             request.position = position;

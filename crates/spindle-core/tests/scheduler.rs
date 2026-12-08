@@ -150,9 +150,9 @@ fn newest_is_preempted_and_recomputes_without_a_duplicate_token() {
         s.submit(request(1, 2, 70, 4)).unwrap();
         let mut out = HashMap::<u64, Vec<u32>>::new();
         for _ in 0..30 {
-            let before = s.counters().2;
+            let before = s.counters().preemptions;
             let (decode, extend) = s.plan();
-            if s.counters().2 > before {
+            if s.counters().preemptions > before {
                 assert_eq!(s.waiting_ids().next(), Some(1));
             }
             for (id, token) in generated(decode, extend) {
@@ -166,7 +166,10 @@ fn newest_is_preempted_and_recomputes_without_a_duplicate_token() {
             }
         }
         assert!(!s.has_work());
-        (out, s.counters().2)
+        assert_eq!(s.counters().admissions, 2);
+        assert_eq!(s.counters().prompt_tokens, 4);
+        assert_eq!(s.counters().cached_prompt_tokens, 0);
+        (out, s.counters().preemptions)
     }
     let (pressured, preemptions) = run(3);
     assert!(preemptions > 0);
