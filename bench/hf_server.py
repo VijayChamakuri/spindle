@@ -120,7 +120,7 @@ def create_app(
         frames: asyncio.Queue[str | None] = asyncio.Queue()
         streamer = TokenStreamer(
             CompletionText(decoder, ()),
-            eos,
+            frozenset() if req.ignore_eos else eos,
             limit,
             lambda delta: loop.call_soon_threadsafe(frames.put_nowait, delta),
         )
@@ -134,12 +134,10 @@ def create_app(
         @torch.inference_mode()
         def generate() -> None:
             ids = torch.tensor([prompt], device=device)
-            model.generate(
-                ids,
-                attention_mask=torch.ones_like(ids),
-                max_new_tokens=limit,
-                streamer=streamer,
-            )
+            kwargs = {"max_new_tokens": limit, "streamer": streamer}
+            if req.ignore_eos:
+                kwargs["min_new_tokens"] = limit
+            model.generate(ids, attention_mask=torch.ones_like(ids), **kwargs)
 
         async def produce() -> bool:
             try:
