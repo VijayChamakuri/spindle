@@ -33,6 +33,7 @@ from starlette.types import Receive, Scope, Send
 
 from spindle_runner import __version__
 from spindle_runner.config import RunnerConfig, load_config
+from spindle_runner.constrained import SchemaError, parse_response_format
 from spindle_runner.metrics import Delivery, RunnerMetrics
 from spindle_runner.providers import GenerationResult
 from spindle_runner.runtime import ServedModel, build_served_model
@@ -90,6 +91,7 @@ class ChatRequest:
     stop: list[str]
     stream: bool
     include_usage: bool
+    json_schema: dict[str, Any] | None = None
 
 
 def _is_number(v: Any) -> bool:
@@ -180,7 +182,12 @@ def parse_chat_request(body: Any) -> ChatRequest:
     if len(stop) > MAX_STOP_SEQUENCES or any(s == "" for s in stop):
         raise _bad("stop", f"'stop' allows up to {MAX_STOP_SEQUENCES} non-empty strings")
 
-    return ChatRequest(model, parsed, max_tokens, stop, stream is True, include_usage)
+    try:
+        json_schema = parse_response_format(body.get("response_format"))
+    except SchemaError as err:
+        raise _bad("response_format", str(err)) from err
+
+    return ChatRequest(model, parsed, max_tokens, stop, stream is True, include_usage, json_schema)
 
 
 def prepare_chat(

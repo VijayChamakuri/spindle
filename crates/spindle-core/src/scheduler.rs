@@ -35,6 +35,7 @@ struct Scheduled {
     max_new_tokens: usize,
     position: usize,
     published: usize,
+    planned: usize,
     finished: bool,
     admitted: bool,
 }
@@ -47,6 +48,8 @@ pub struct Extend {
     pub sample: bool,
     pub blocks: Vec<BlockId>,
     pub max_new_tokens: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prompt: Vec<TokenId>,
 }
 
 #[derive(Debug, Serialize)]
@@ -55,6 +58,7 @@ pub struct Decode {
     pub token: TokenId,
     pub position: usize,
     pub blocks: Vec<BlockId>,
+    pub max_draft: usize,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +94,7 @@ pub struct Scheduler {
     running: Vec<Scheduled>,
     prefix_cache: bool,
     prefill_chunk: usize,
+    speculative_k: usize,
     counters: Counters,
 }
 
@@ -121,8 +126,14 @@ impl Scheduler {
             running: Vec::new(),
             prefix_cache,
             prefill_chunk,
+            speculative_k: 0,
             counters: Counters::default(),
         })
+    }
+
+    pub fn with_speculative(mut self, k: usize) -> Self {
+        self.speculative_k = k;
+        self
     }
 
     pub fn submit(&mut self, request: Request) -> Result<(), SchedulerError> {
@@ -157,6 +168,7 @@ impl Scheduler {
             max_new_tokens: request.max_new_tokens,
             position: 0,
             published: 0,
+            planned: 0,
             finished: false,
             admitted: false,
         });
@@ -223,22 +235,36 @@ impl Scheduler {
                 index += 1;
                 continue;
             }
-            if self.allocator.append_tokens(request.id, 1).is_err() {
-                let mut victim = self.running.pop().unwrap();
-                self.allocator.free(victim.id).unwrap();
-                victim.position = 0;
-                victim.published = 0;
-                self.waiting.push_front(victim);
-                self.counters.preemptions += 1;
-                continue;
+            let generated = request.tokens.len() - request.prompt_len;
+            let remaining = request.max_new_tokens - generated;
+            let mut max_draft = self.speculative_k.min(remaining - 1);
+            if self
+                .allocator
+                .append_tokens(request.id, 1 + max_draft)
+                .is_err()
+            {
+                if max_draft > 0 && self.allocator.append_tokens(request.id, 1).is_ok() {
+                    max_draft = 0;
+                } else {
+                    let mut victim = self.running.pop().unwrap();
+                    self.allocator.free(victim.id).unwrap();
+                    victim.position = 0;
+                    victim.published = 0;
+                    victim.planned = 0;
+                    self.waiting.push_front(victim);
+                    self.counters.preemptions += 1;
+                    continue;
+                }
             }
             decode.push(Decode {
                 id: request.id,
                 token: *request.tokens.last().unwrap(),
                 position: request.position,
                 blocks: self.allocator.block_table(request.id).unwrap().to_vec(),
+                max_draft,
             });
-            request.position += 1;
+            request.position += 1 + max_draft;
+            request.planned = 1 + max_draft;
             index += 1;
         }
 
@@ -246,10 +272,11 @@ impl Scheduler {
         if self.counters.preemptions != preemptions {
             return (decode, extend);
         }
+        let decode_tokens: usize = decode.iter().map(|entry| 1 + entry.max_draft).sum();
         let mut budget = if self.prefill_chunk == 0 {
             usize::MAX
         } else {
-            self.prefill_chunk.saturating_sub(decode.len())
+            self.prefill_chunk.saturating_sub(decode_tokens)
         };
         // A partial prefill keeps its place ahead of new arrivals.
         for request in &mut self.running {
@@ -263,7 +290,7 @@ impl Scheduler {
             if self.allocator.append_tokens(request.id, chunk).is_err() {
                 return (decode, extend);
             }
-            extend.push(request.extend(chunk, &self.allocator));
+            extend.push(request.extend(chunk, &self.allocator, self.speculative_k > 0));
             budget -= chunk;
         }
         while budget > 0 && self.running.len() < self.max_batch {
@@ -291,7 +318,7 @@ impl Scheduler {
             }
             request.position = position;
             request.published = position;
-            extend.push(request.extend(chunk, &self.allocator));
+            extend.push(request.extend(chunk, &self.allocator, self.speculative_k > 0));
             self.running.push(request);
             budget -= chunk;
         }
@@ -299,8 +326,32 @@ impl Scheduler {
     }
 
     pub fn accept(&mut self, id: RequestId, token: TokenId, stop: bool) -> Option<FinishReason> {
+        self.accept_many(id, &[token], stop)
+    }
+
+    pub fn accept_many(
+        &mut self,
+        id: RequestId,
+        tokens: &[TokenId],
+        stop: bool,
+    ) -> Option<FinishReason> {
+        assert!(!tokens.is_empty());
         let request = self.running.iter_mut().find(|r| r.id == id).unwrap();
-        request.tokens.push(token);
+        if request.planned > 0 {
+            assert!(tokens.len() <= request.planned);
+            let rollback = request.planned - tokens.len();
+            if rollback > 0 {
+                request.position -= rollback;
+                self.allocator
+                    .truncate(request.id, request.position)
+                    .unwrap();
+            }
+            request.planned = 0;
+        } else {
+            assert_eq!(tokens.len(), 1);
+        }
+        request.tokens.extend_from_slice(tokens);
+        assert!(request.tokens.len() - request.prompt_len <= request.max_new_tokens);
         let reason = if stop {
             FinishReason::Stop
         } else if request.tokens.len() - request.prompt_len == request.max_new_tokens {
@@ -365,16 +416,23 @@ impl Scheduled {
         self.tokens.len() - usize::from(self.tokens.len() > self.prompt_len)
     }
 
-    fn extend(&mut self, chunk: usize, allocator: &BlockAllocator) -> Extend {
+    fn extend(&mut self, chunk: usize, allocator: &BlockAllocator, send_prompt: bool) -> Extend {
         let position = self.position;
         self.position += chunk;
+        let sample = self.position == self.prompt_len && self.tokens.len() == self.prompt_len;
+        let prompt = if sample && send_prompt {
+            self.tokens[..self.prompt_len].to_vec()
+        } else {
+            Vec::new()
+        };
         Extend {
             id: self.id,
             tokens: self.tokens[position..self.position].to_vec(),
             position,
-            sample: self.position == self.prompt_len && self.tokens.len() == self.prompt_len,
+            sample,
             blocks: allocator.block_table(self.id).unwrap().to_vec(),
             max_new_tokens: self.max_new_tokens,
+            prompt,
         }
     }
 }

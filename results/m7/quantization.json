@@ -1,0 +1,318 @@
+{
+  "schema_version": 1,
+  "benchmark": "m7_quantization",
+  "engine": "spindle-rust",
+  "command": "uv run --project python/spindle_runner python bench/m7.py",
+  "git_sha": "18ec1b9b61e5e6c4e9960ae7478a7ae048e0322c",
+  "git_dirty": true,
+  "started_at": "2026-12-08T04:09:51Z",
+  "hardware": {
+    "kind": "mac",
+    "model": "Mac14,2",
+    "cpu": "Apple M2",
+    "gpu": null,
+    "memory_gb": 8.0,
+    "driver": null,
+    "os": "macOS 27.3 (arm64)"
+  },
+  "software": {
+    "python": "3.12.15",
+    "torch": "2.15.0",
+    "transformers": "5.27.0",
+    "rust": "1.100.1",
+    "engines": {
+      "spindle_runner": "0.0.0",
+      "transformers": "5.27.0",
+      "safetensors": "0.8.0",
+      "huggingface_hub": "2.6.0"
+    },
+    "httpx": "0.29.0",
+    "uvicorn": "0.56.0"
+  },
+  "model": {
+    "name": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "dtype": "float32",
+    "license": "apache-2.0"
+  },
+  "dtype": "float32",
+  "weight_format": "fp32_vs_int8_vs_int4",
+  "speculative_mode": "off",
+  "trace": "bench/prompts/throughput_v1.jsonl",
+  "golden_trace": "bench/prompts/golden_v1.jsonl",
+  "concurrency": [
+    1,
+    8
+  ],
+  "warmup_rounds": 1,
+  "runs": 3,
+  "swap_before": {
+    "page_size_bytes": 16384,
+    "pages_free": 159136,
+    "pageouts": 9003619,
+    "swapusage": "total = 4096.00M  used = 2797.44M  free = 1298.56M  (encrypted)"
+  },
+  "swap_after": {
+    "page_size_bytes": 16384,
+    "pages_free": 95445,
+    "pageouts": 9004387,
+    "swapusage": "total = 4096.00M  used = 2423.88M  free = 1672.12M  (encrypted)"
+  },
+  "settings": {
+    "max_new_tokens": 64,
+    "max_batch_size": 16,
+    "kv_block_size": 16,
+    "kv_num_blocks": 1024,
+    "int4_group_size": 128,
+    "modes": [
+      "fp32",
+      "int8",
+      "int4"
+    ],
+    "server_env": {
+      "HF_HUB_OFFLINE": "1",
+      "TRANSFORMERS_OFFLINE": "1",
+      "SPINDLE_PROVIDERS": "local",
+      "SPINDLE_MODEL_ID": "Qwen/Qwen2.5-0.5B-Instruct",
+      "SPINDLE_MODEL_REVISION": "7ae557604adf67be50417f59c2c2f167def9a775",
+      "SPINDLE_DEVICE": "cpu",
+      "SPINDLE_DTYPE": "float32",
+      "SPINDLE_ATTENTION": "torch",
+      "SPINDLE_CUDA_GRAPHS": "0",
+      "SPINDLE_MAX_BATCH_SIZE": "16",
+      "SPINDLE_MAX_NEW_TOKENS": "64",
+      "SPINDLE_KV_BLOCK_SIZE": "16",
+      "SPINDLE_KV_NUM_BLOCKS": "1024",
+      "SPINDLE_PREFIX_CACHE": "1",
+      "SPINDLE_PREFILL_CHUNK": "512"
+    }
+  },
+  "checks": {
+    "fp32_golden_pass": true,
+    "published": true
+  },
+  "metrics": {
+    "fp32_weight_bytes": {
+      "value": 1976131072,
+      "unit": "bytes",
+      "spread": {
+        "min": 1976131072,
+        "median": 1976131072,
+        "max": 1976131072
+      }
+    },
+    "fp32_golden_prompts_matched": {
+      "value": 20,
+      "unit": "prompts",
+      "spread": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "fp32_golden_token_match_rate": {
+      "value": 1.0,
+      "unit": "ratio",
+      "spread": {
+        "min": 1.0,
+        "median": 1.0,
+        "max": 1.0
+      }
+    },
+    "fp32_throughput_c1": {
+      "value": 20.963386810534832,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 18.8335751915438,
+        "median": 20.963386810534832,
+        "max": 21.249047254895938
+      },
+      "samples": [
+        21.249047254895938,
+        20.963386810534832,
+        18.8335751915438
+      ]
+    },
+    "fp32_throughput_c8": {
+      "value": 47.85064369029625,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 46.38346179409797,
+        "median": 47.85064369029625,
+        "max": 48.161219882619704
+      },
+      "samples": [
+        47.85064369029625,
+        46.38346179409797,
+        48.161219882619704
+      ]
+    },
+    "int8_weight_bytes": {
+      "value": 903867904,
+      "unit": "bytes",
+      "spread": {
+        "min": 903867904,
+        "median": 903867904,
+        "max": 903867904
+      }
+    },
+    "int8_golden_prompts_matched": {
+      "value": 12,
+      "unit": "prompts",
+      "spread": {
+        "min": 12,
+        "median": 12,
+        "max": 12
+      }
+    },
+    "int8_golden_token_match_rate": {
+      "value": 0.7587006960556845,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.7587006960556845,
+        "median": 0.7587006960556845,
+        "max": 0.7587006960556845
+      }
+    },
+    "int8_throughput_c1": {
+      "value": 15.788999799085575,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 15.711251630493992,
+        "median": 15.788999799085575,
+        "max": 16.02686536189133
+      },
+      "samples": [
+        15.788999799085575,
+        16.02686536189133,
+        15.711251630493992
+      ]
+    },
+    "int8_throughput_c8": {
+      "value": 47.50335440265963,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 47.45815123033053,
+        "median": 47.50335440265963,
+        "max": 47.881568500497686
+      },
+      "samples": [
+        47.45815123033053,
+        47.50335440265963,
+        47.881568500497686
+      ]
+    },
+    "int4_weight_bytes": {
+      "value": 734920192,
+      "unit": "bytes",
+      "spread": {
+        "min": 734920192,
+        "median": 734920192,
+        "max": 734920192
+      }
+    },
+    "int4_golden_prompts_matched": {
+      "value": 4,
+      "unit": "prompts",
+      "spread": {
+        "min": 4,
+        "median": 4,
+        "max": 4
+      }
+    },
+    "int4_golden_token_match_rate": {
+      "value": 0.17721518987341772,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.17721518987341772,
+        "median": 0.17721518987341772,
+        "max": 0.17721518987341772
+      }
+    },
+    "int4_throughput_c1": {
+      "value": 6.571028965795008,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 6.533226402456959,
+        "median": 6.571028965795008,
+        "max": 6.578340882296528
+      },
+      "samples": [
+        6.578340882296528,
+        6.533226402456959,
+        6.571028965795008
+      ]
+    },
+    "int4_throughput_c8": {
+      "value": 25.990271442339406,
+      "unit": "tokens/s",
+      "spread": {
+        "min": 25.742348625596478,
+        "median": 25.990271442339406,
+        "max": 27.047102518243488
+      },
+      "samples": [
+        27.047102518243488,
+        25.742348625596478,
+        25.990271442339406
+      ]
+    },
+    "int8_vs_fp32_throughput_c1": {
+      "value": 0.7531702745260157,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.7494615146154981,
+        "median": 0.7531702745260157,
+        "max": 0.7645169889169469
+      },
+      "samples": [
+        0.7531702745260157,
+        0.7645169889169469,
+        0.7494615146154981
+      ]
+    },
+    "int8_vs_fp32_throughput_c8": {
+      "value": 0.9927422232836745,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.9917975510944836,
+        "median": 0.9927422232836745,
+        "max": 1.000646277830693
+      },
+      "samples": [
+        0.9917975510944836,
+        0.9927422232836745,
+        1.000646277830693
+      ]
+    },
+    "int4_vs_fp32_throughput_c1": {
+      "value": 0.3134526412732525,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.3116493752418758,
+        "median": 0.3134526412732525,
+        "max": 0.3138014358915842
+      },
+      "samples": [
+        0.3138014358915842,
+        0.3116493752418758,
+        0.3134526412732525
+      ]
+    },
+    "int4_vs_fp32_throughput_c8": {
+      "value": 0.5431540610102604,
+      "unit": "ratio",
+      "spread": {
+        "min": 0.5379728806201374,
+        "median": 0.5431540610102604,
+        "max": 0.5652400977780041
+      },
+      "samples": [
+        0.5652400977780041,
+        0.5379728806201374,
+        0.5431540610102604
+      ]
+    }
+  },
+  "raw_samples_path": "results/m7/quantization-samples.json"
+}

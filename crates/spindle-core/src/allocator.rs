@@ -209,6 +209,23 @@ impl BlockAllocator {
         Ok(&entry.blocks[previous..])
     }
 
+    pub fn truncate(&mut self, id: RequestId, tokens: usize) -> Result<(), AllocatorError> {
+        let Some(entry) = self.allocations.get_mut(&id) else {
+            return Err(self.missing(id));
+        };
+        if tokens > entry.tokens {
+            return Err(AllocatorError::InvalidRange(id));
+        }
+        let keep = tokens.div_ceil(self.block_size);
+        let removed: Vec<_> = entry.blocks.drain(keep..).collect();
+        self.live_tokens -= entry.tokens - tokens;
+        entry.tokens = tokens;
+        for block in removed {
+            self.release(block);
+        }
+        Ok(())
+    }
+
     pub(crate) fn publish(&mut self, id: RequestId, tokens: &[TokenId], start: usize) {
         for index in start / self.block_size..tokens.len() / self.block_size {
             let blocks = &self.allocations[&id].blocks;
