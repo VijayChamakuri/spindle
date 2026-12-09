@@ -1425,6 +1425,14 @@ def gpu_m9(root: Path = ROOT) -> str:
     return "\n\n".join(parts)
 
 
+RECORDED_MISSES = """## Recorded misses
+
+- M9 A10: the worker py-spy and gateway Rust flamegraph SVGs were not written (`null` in [profile-spindle.json](results/m9/profile-spindle.json)); only the `torch.profiler` top-20 CUDA kernels were captured.
+- M6 Mac FP32: the chunked-prefill extend logit error was `8.04e-4` at chunk 1, above its `1e-4` limit ([correctness.json](results/m6/correctness.json)).
+- M9 A10: `convert-gguf` ran on the CPU during `extras-kv-prefix-chunk`, so those chunked-prefill numbers shared CPU with GGUF conversion ([manual-rerun.json](results/m9/manual-rerun.json)).
+- `ngram` speculative decoding lost at c1 on M7 Mac CPU (`0.962x`, [speculative.json](results/m7/speculative.json)) and at c8 on the M9 A10 (`0.975x`, [extras-speculative.json](results/m9/extras-speculative.json))."""
+
+
 def main() -> None:
     results = {key: read(path) for key, path in HISTORICAL.items()}
     streaming = {path: read(path) for path in M3.values()}
@@ -1469,6 +1477,7 @@ def main() -> None:
         sections.append(gpu_m9())
     if (ROOT / "results/m10/sampling-mac.json").exists():
         sections.append(mac_m10(read("results/m10/sampling-mac.json")))
+    sections.append(RECORDED_MISSES)
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 
