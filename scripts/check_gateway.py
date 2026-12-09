@@ -119,7 +119,7 @@ async def wait_metric(client: httpx.AsyncClient, name: str, expected: int) -> No
 async def ordinary_requests(client: httpx.AsyncClient) -> None:
     models = (await client.get(GATEWAY + "/v1/models")).raise_for_status().json()
     assert [row["id"] for row in models["data"]] == [MODEL]
-    invalid = await client.post(CHAT, json={**BODY, "temperature": 0.8})
+    invalid = await client.post(CHAT, json={**BODY, "temperature": 2.5})
     assert (
         invalid.status_code == 400 and invalid.json()["error"]["param"] == "temperature"
     )
