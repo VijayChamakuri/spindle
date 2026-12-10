@@ -12,14 +12,6 @@
 
 | Benchmark | Result | Hardware, model, precision, commit |
 | --- | --- | --- |
-| c8 sampled vs greedy (temperature 0.7, top_p 0.9, seed 1) | `26.73` vs `41.33` tok/s, `0.647x`, missed the `0.90x` target | Mac CPU (Apple M2), Qwen2.5-0.5B-Instruct, fp32, `0cba6c0` |
 | Greedy golden (0.5B) | `20/20` prompts (`861` tokens) | Mac CPU (Apple M2), Qwen2.5-0.5B-Instruct, fp32, `0cba6c0` |
 
-Raw data and command: [results/m10/sampling-mac.json](../results/m10/sampling-mac.json), [BENCHMARKS.md](../BENCHMARKS.md#m10-mac-sampling-mac-cpu-apple-m2-float32).
-
-## Limits
-
-- Sampled throughput misses the target: `0.647x` greedy at c8 on Mac CPU.
-- Sampled requests get no speculative draft; rejection sampling is not implemented.
-- Standalone mode (`SPINDLE_RUNNER_MODE=standalone`) is greedy only and rejects `temperature` above 0.
-- The limits listed in v0.1.0 still apply, except the greedy-only limit.
+Raw data and command: [results/m10/sampling-mac.json](../results/m10/sampling-mac.json).

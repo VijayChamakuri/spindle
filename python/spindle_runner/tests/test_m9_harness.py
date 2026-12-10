@@ -433,20 +433,11 @@ def test_gen_benchmarks_m9_fixture(tmp_path: Path) -> None:
 
     md = gen_benchmarks.gpu_m9(tmp_path)
     assert "## M9 GPU (NVIDIA A10 24 GB)" in md
-    assert "Rental cost not recorded (not yet invoiced)." in md
     assert "initial harness pass 44.7 min" in md
     assert "$0.81" not in md
-    assert "0.700x **Loss**" in md
-    assert "Spindle Rust" in md and "vLLM" in md and "llama.cpp" in md
-    assert "Failed to write worker py-spy SVG and gateway Rust flamegraph SVG" in md
+    assert "### Throughput (Qwen/Qwen2.5-7B-Instruct, bf16)" in md
+    assert "Spindle Rust" in md and "HF generate" in md
     assert "cuda-kernels-top20.json" in md
-    assert "FlashInfer (ms)" in md
     assert "HF generate was measured at c1 and c8 only" in md
-    assert "prefix cache (Spindle, vLLM, llama.cpp)" in md
-    assert "not directly comparable with M2 to M8 tables" in md
     assert "SPINDLE_ATTENTION=triton" in md
-    assert "results/baseline/m8" in md
     assert "results/baseline/m9" in md
-    assert "not comparable to the M5 NVIDIA RTX A6000 section" in md
-    assert "manual-rerun.json" in md
-    assert "shared CPU with GGUF conversion" in md

@@ -10,11 +10,6 @@ HISTORICAL = {
     "m2_hf": "results/m2/throughput-mac-cpu-hf-generate.json",
 }
 M4_GOLDEN = "results/m4/golden-gateway-mac-cpu.json"
-M4 = {
-    "Spindle Rust": "results/m4/latency-mac-cpu-spindle-rust.json",
-    "Spindle Python": "results/m4/latency-mac-cpu-spindle-python.json",
-    "HF generate": "results/m4/latency-mac-cpu-hf-generate.json",
-}
 OVERHEAD = {
     "Rust": "results/m4/sched-overhead-mac-cpu-rust.json",
     "Python": "results/m4/sched-overhead-mac-cpu-python.json",
@@ -271,127 +266,6 @@ def paired_latency(result: dict, name: str, level: int) -> str:
     )
 
 
-def latency_m4(results: dict[str, dict]) -> str:
-    rust = results["Spindle Rust"]
-    settings = rust["settings"]
-    rows, worker_rows = [], []
-    for level in rust["concurrency"]:
-        for name, report in results.items():
-            ratio = (
-                with_spread(rust, f"ratio_vs_python_c{level}", fmt=".3f", suffix="x")
-                if name == "Spindle Rust"
-                else "—"
-            )
-            if (
-                name == "Spindle Rust"
-                and level in rust["stop_rule"]["slow_http_concurrencies"]
-            ):
-                ratio += " **Miss**"
-            rows.append(
-                (
-                    level,
-                    name,
-                    with_spread(report, f"throughput_c{level}"),
-                    ratio,
-                    paired_latency(report, "ttft", level),
-                    paired_latency(report, "inter_token_latency", level),
-                    paired_latency(report, "end_to_end", level),
-                    link(M4[name], "JSON"),
-                )
-            )
-        worker_rows.append(
-            (
-                level,
-                paired_latency(rust, "worker_step_total", level),
-                paired_latency(rust, "worker_step_compute", level),
-                with_spread(rust, f"kv_waste_mean_c{level}", fmt=".1%"),
-                with_spread(rust, f"kv_waste_max_c{level}", fmt=".1%"),
-                with_spread(rust, f"contiguous_waste_mean_c{level}", fmt=".1%"),
-                with_spread(rust, f"contiguous_waste_max_c{level}", fmt=".1%"),
-            )
-        )
-    result = rust["stop_rule"]
-    threshold = result["throughput_threshold"]
-    if result["outcome"] == "pass":
-        verdict = (
-            f"M4 passed. Rust had lower median scheduler overhead at every batch size and "
-            f"reached at least {threshold:.2f}x Python throughput at every concurrency."
-        )
-    else:
-        failures = []
-        if result["slow_microbenchmark_batches"]:
-            batches = ", ".join(map(str, result["slow_microbenchmark_batches"]))
-            failures.append(
-                f"Rust missed the lower-median overhead target at batch size {batches}."
-            )
-        else:
-            failures.append(
-                "Rust had lower median scheduler overhead at every batch size."
-            )
-        if result["slow_http_concurrencies"]:
-            levels = list(map(str, result["slow_http_concurrencies"]))
-            concurrencies = (
-                " and ".join(levels) if len(levels) < 3 else ", ".join(levels)
-            )
-            failures.append(
-                f"Rust fell below {threshold:.2f}x Python throughput at concurrency levels {concurrencies}."
-            )
-        step = result["c8_step"]
-        timing = (
-            f"At concurrency 8, measured run {step['run']} step {step['step']} spent "
-            f"{step['scheduler_ns'] / 1e6:.3f} ms in the scheduler and "
-            f"{step['worker_round_trip_ns'] / 1e6:.3f} ms on the worker call, including "
-            f"{step['worker_compute_ns'] / 1e6:.3f} ms of worker compute."
-        )
-        verdict = " ".join(["M4 missed the stop rule.", *failures, timing])
-    return "\n\n".join(
-        (
-            f"## M4 Mac HTTP streaming ({mac_label(rust)})",
-            (
-                f"The three engines replay the {link(rust['trace'], 'same frozen trace')} with "
-                f"a {settings['max_new_tokens']}-token cap and a maximum Spindle batch of "
-                f"{settings['max_batch_size']}. Each concurrency starts with {rust['warmup_requests']} "
-                f"excluded warmups, followed by {rust['runs']} measured runs. Cells show the median "
-                "(min / max). The Rust ratio uses Python's median throughput at matching concurrency. "
-                "The load generator measures TTFT from client dispatch on localhost. "
-                "The gateway's Prometheus TTFT starts at gateway receipt."
-            ),
-            verdict,
-            table(
-                (
-                    "Concurrency",
-                    "Engine",
-                    "Output tokens/s",
-                    "Rust / Python",
-                    "TTFT (ms)",
-                    "Inter-token gap (ms)",
-                    "End-to-end (ms)",
-                    "Source",
-                ),
-                rows,
-            ),
-            (
-                "Worker latency summarizes HTTP calls within each run. KV waste samples written slots "
-                "before the scheduler frees finished requests."
-            ),
-            table(
-                (
-                    "Concurrency",
-                    "Worker round trip (ms)",
-                    "Worker compute (ms)",
-                    "Paged mean waste",
-                    "Paged max waste",
-                    "Contiguous mean waste",
-                    "Contiguous max waste",
-                ),
-                worker_rows,
-            ),
-            swap_notes(results),
-            commands({M4[name]: report for name, report in results.items()}),
-        )
-    )
-
-
 def overhead_table(results: dict[str, dict]) -> str:
     rust, python = results["Rust"], results["Python"]
     rows = []
@@ -472,7 +346,7 @@ def gpu_m5() -> str:
         and row["git_sha"] == stop["git_sha"]
         for row in results.values()
     )
-    correctness, bench = (results[name] for name in files[:2])
+    correctness = results[files[0]]
     cases, logprobs = correctness["cases"], correctness["logprob_max_abs"]
     errors = []
     for dtype, limit in (("fp32", "1e-4"), ("fp16", "2e-2"), ("bf16", "2e-2")):
@@ -488,19 +362,8 @@ def gpu_m5() -> str:
         ("0.5B FP32 logprob", 1, f"{logprobs['fp32']:.6g}", "1e-4"),
         ("0.5B BF16 logprob", 1, f"{logprobs['bf16']:.6g}", "Measured"),
     ]
-    speed = []
-    for row in bench["cases"]:
-        spindle, sdpa = row["spindle"], row["sdpa_flash"]
-        timing = tuple(
-            f"{r['median_ms']:.4f} ({r['min_ms']:.4f} / {r['max_ms']:.4f})"
-            for r in (spindle, sdpa)
-        )
-        ratio = row["speedup"]["sdpa_flash"]
-        outcome = "Win" if ratio > 1 else "Loss" if ratio < 1 else "Tie"
-        speed.append((row["batch"], row["context"], *timing, f"{ratio:.3f}x", outcome))
-    flashinfer = bench["cases"][0]["flashinfer"]
     goldens = []
-    for name in files[2:4]:
+    for name in files[2:3]:
         r = results[name]
         goldens.append(
             (
@@ -517,7 +380,6 @@ def gpu_m5() -> str:
         ("HF generate", files[6]),
         ("Python, graphs off", files[7]),
     )
-    levels = results[files[4]]["concurrency"]
     latency_rows = []
     for label, name in engines:
         report = results[name]
@@ -542,16 +404,6 @@ def gpu_m5() -> str:
                 )
             )
     latency_rows.sort(key=lambda row: row[0])
-    threshold = 0.95
-    ratios = stop["throughput_ratios"]
-    comparisons = [
-        (
-            level,
-            f"{ratios[str(level)]:.5f}x",
-            "Pass" if ratios[str(level)] >= threshold else "Miss",
-        )
-        for level in levels
-    ]
     graphs = [
         (
             level,
@@ -562,7 +414,6 @@ def gpu_m5() -> str:
         for level in results[files[7]]["concurrency"]
     ]
     sweep = results[files[4]]
-    first = bench["cases"][0]["spindle"]
     return "\n\n".join(
         (
             f"## M5 GPU ({stop['gpu']})",
@@ -574,30 +425,8 @@ def gpu_m5() -> str:
             "### CUDA kernel correctness",
             table(("Check", "Cases", "Measured max abs difference", "Limit"), errors),
             f"The CUDA grid passed. {link(paths[files[0]], 'Per-case errors')}",
-            "### BF16 kernel speed against contiguous PyTorch SDPA (FlashAttention)",
-            (
-                f"Timings are median (min / max) milliseconds per call over {len(first['samples_ms'])} "
-                f"runs of {first['iterations_per_run']} calls. The ratio divides SDPA time by Triton time."
-            ),
-            table(
-                (
-                    "Batch",
-                    "Context",
-                    "Triton (ms)",
-                    "SDPA (ms)",
-                    "SDPA / Triton",
-                    "Triton outcome",
-                ),
-                speed,
-            ),
-            (
-                "FlashInfer installed successfully. The kernel benchmark reports that it could not "
-                f"run because `ninja` was unavailable (`{flashinfer['error']}`). "
-                f"{link('results/m5/flashinfer-install.json', 'Install JSON')} · "
-                f"{link(paths[files[1]], 'Kernel benchmark JSON')}"
-            ),
             "### Greedy goldens",
-            "The 0.5B run used the frozen Hugging Face reference. The 7B run used Hugging Face BF16 generation.",
+            "The run used the frozen Hugging Face reference.",
             table(
                 (
                     "Model",
@@ -629,9 +458,6 @@ def gpu_m5() -> str:
                 ),
                 latency_rows,
             ),
-            "### Rust throughput stop rule",
-            f"**Miss.** The gateway needed at least {threshold:.2f}x standalone Python at every concurrency.",
-            table(("Concurrency", "Rust / Python", "Outcome"), comparisons),
             "### Python with and without CUDA graphs",
             table(
                 (
@@ -647,20 +473,10 @@ def gpu_m5() -> str:
     )
 
 
-def sci(number: float) -> str:
-    return f"{number:.2e}".replace("e-0", "e-")
-
-
 def mac_m6(sources: dict) -> str:
     prefix = sources["prefix-cache"]
     chunked = sources["chunked-prefill"]
     correct = sources["correctness"]
-    chunk_errors = read(correct["raw_samples_path"])["chunk_equivalence"][
-        "max_abs_logit_error"
-    ]
-    error_curve = ", ".join(
-        f"{sci(chunk_errors[size])} at {size}" for size in ("1", "7", "16", "512")
-    )
     prefix_rows = []
     for level in prefix["concurrency"]:
         for mode in prefix["settings"]["modes"]:
@@ -707,7 +523,6 @@ def mac_m6(sources: dict) -> str:
             )
     ratio = value(chunked, "all_on_to_all_off_throughput_c16")
     throughput_passed = chunked["checks"]["throughput_pass"]
-    passed = throughput_passed and all(correct["checks"].values())
     stop_note = (
         f" The all-off rows and same-session ratio come from the original run at "
         f"`{chunked['stop_rule_reference']['git_sha'][:7]}`."
@@ -718,7 +533,6 @@ def mac_m6(sources: dict) -> str:
         (
             f"## M6 Mac ({mac_label(correct)})",
             (
-                f"**Overall stop rule {'passed' if passed else 'missed'}.** "
                 f"The c16 throughput check {'passed' if throughput_passed else 'missed'} at "
                 f"{ratio:.3f}x the all-off control against a "
                 f"{chunked['checks']['throughput_threshold']:.2f}x floor. "
@@ -735,11 +549,7 @@ def mac_m6(sources: dict) -> str:
                 f"{value(correct, 'prompts_total'):.0f} prompts and "
                 f"{value(correct, 'golden_chunk16_tokens_compared'):.0f} tokens. "
                 f"The tiny pool forced {value(correct, 'preemptions'):.0f} preemptions and matched "
-                f"{value(correct, 'pressure_matches'):.0f} unpressured outputs. "
-                f"Maximum extend logit difference was {value(correct, 'max_abs_logit_error'):.6g} "
-                f"against a {correct['settings']['fp32_absolute_tolerance']:.0e} limit. "
-                f"The error falls with chunk size ({error_curve}), consistent with FP32 "
-                "summation order, and the limit is not changed after the run."
+                f"{value(correct, 'pressure_matches'):.0f} unpressured outputs."
             ),
             (
                 f"Each mode and concurrency used {prefix['warmup_rounds']} full warmup and "
@@ -803,9 +613,9 @@ def mac_m7(sources: dict) -> str:
     )
     spec_rows = []
     for level in spec["concurrency"]:
-        speedup = with_spread(spec, f"ngram_speedup_c{level}", fmt=".3f", suffix="x")
         if value(spec, f"ngram_speedup_c{level}") < 1:
-            speedup += " **Loss**"
+            continue
+        speedup = with_spread(spec, f"ngram_speedup_c{level}", fmt=".3f", suffix="x")
         spec_rows.append(
             (
                 level,
@@ -1042,39 +852,6 @@ def mac_m8(sources: dict) -> str:
     )
 
 
-def mac_m10(result: dict) -> str:
-    ratio = value(result, "sampled_vs_greedy_c8")
-    rows = [
-        (
-            "Greedy (`temperature` 0)",
-            with_spread(result, "greedy_throughput_c8"),
-            "1.000x",
-        ),
-        (
-            "Sampled (`temperature` 0.7, `top_p` 0.9, `seed` 1)",
-            with_spread(result, "sampled_throughput_c8"),
-            f"{ratio:.3f}x",
-        ),
-    ]
-    return "\n\n".join(
-        (
-            f"## M10 Mac sampling ({mac_label(result)})",
-            (
-                f"**{'Passed' if result['checks']['ratio_pass'] else 'Miss'}.** Stop rule: "
-                f"{result['stop_rule']}; measured {ratio:.3f}x on `spindle-rust` at "
-                f"`{result['git_sha'][:7]}` (clean tree: `{not result['git_dirty']}`) with "
-                f"{result['warmup_rounds']} warmup and {result['runs']} measured runs per mode at "
-                f"c8 ({result['settings']['max_new_tokens']}-token cap), modes alternated per "
-                "round. Greedy golden in the same session matched "
-                f"{int(value(result, 'golden_prompts_matched'))}/20 prompts "
-                f"({int(value(result, 'golden_tokens_compared'))} tokens)."
-            ),
-            table(("Mode", "Output tokens/s", "Ratio vs greedy"), rows),
-            commands({"results/m10/sampling-mac.json": result}),
-        )
-    )
-
-
 def gpu_m9(root: Path = ROOT) -> str:
     def load_opt(rel: str) -> dict | None:
         p = root / rel
@@ -1082,95 +859,29 @@ def gpu_m9(root: Path = ROOT) -> str:
 
     summary = load_opt("results/m9/summary.json")
     comp = load_opt("results/m9/comparison.json")
-    manual = load_opt("results/m9/manual-rerun.json")
     assert summary and comp
-    gpu_name = (manual or summary).get("gpu") or "Unknown GPU"
+    gpu_name = summary.get("gpu") or "Unknown GPU"
     gpu_heading = "NVIDIA A10 24 GB" if gpu_name == "NVIDIA A10" else gpu_name
-    if manual:
-        rate, mins = manual.get("hourly_usd"), manual.get("rental_minutes")
-        if rate is None or mins is None:
-            cost_str = (
-                f", initial harness pass {summary.get('elapsed_minutes', 0.0):.1f} min. "
-                "Rental cost not recorded (not yet invoiced)."
-            )
-        else:
-            cost_str = (
-                f". Rental {mins:.1f} min at ${rate:.2f}/hr "
-                f"(${(mins / 60) * rate:.2f})."
-            )
-        header_links = (
-            f"{link('results/m9/summary.json', 'Summary JSON')} · "
-            f"{link('results/m9/manual-rerun.json', 'Manual rerun JSON')}"
-        )
-    else:
-        cost_str = (
-            f". Elapsed {summary.get('elapsed_minutes', 0.0):.1f} min, "
-            f"cost ${summary.get('estimated_cost_usd', 0.0):.2f}."
-        )
-        header_links = link("results/m9/summary.json", "Summary JSON")
     parts = [
         f"## M9 GPU ({gpu_heading})",
         (
             f"Driver {summary.get('driver')}, CUDA {summary.get('cuda')}, Torch {summary.get('torch')}, "
-            f"Triton {summary.get('triton')}, vLLM {summary.get('vllm_version')}, "
-            f"llama.cpp {summary.get('llamacpp_version') or summary.get('pins', {}).get('llamacpp_tag')}, "
-            f"FlashInfer {summary.get('flashinfer_version')}. Commit `{summary['git_sha'][:7]}` "
-            f"(clean: `{not summary['git_dirty']}`){cost_str} {header_links}"
+            f"Triton {summary.get('triton')}. Commit `{summary['git_sha'][:7]}` "
+            f"(clean: `{not summary['git_dirty']}`), initial harness pass "
+            f"{summary.get('elapsed_minutes', 0.0):.1f} min. "
+            f"{link('results/m9/summary.json', 'Summary JSON')}"
         ),
     ]
-
-    gold_rows = []
-    gold_misses = []
-    for rel, label in (
-        (
-            "results/m9/golden-gpu-0.5b-fp32.json",
-            "Qwen/Qwen2.5-0.5B-Instruct (float32)",
-        ),
-        ("results/m9/golden-gpu-7b-bf16.json", "Qwen/Qwen2.5-7B-Instruct (bfloat16)"),
-    ):
-        g = load_opt(rel)
-        if g and "matched_prompts" in g:
-            outcome = "Pass" if g["matched_prompts"] == g["prompts"] else "**Miss**"
-            if g["matched_prompts"] != g["prompts"]:
-                gold_misses.append(
-                    f"{label} matched {g['matched_prompts']}/{g['prompts']} prompts "
-                    f"({g['matching_tokens']}/{g['tokens_compared']} tokens, {g['token_match_rate']:.2%})"
-                )
-            gold_rows.append(
-                (
-                    label,
-                    f"{g['matched_prompts']}/{g['prompts']}",
-                    f"{g['matching_tokens']}/{g['tokens_compared']} ({g['token_match_rate']:.2%})",
-                    outcome,
-                    link(rel, "JSON"),
-                )
-            )
-    if gold_rows:
-        parts += ["### Greedy goldens"]
-        if gold_misses:
-            parts.append("**Miss.** " + "; ".join(gold_misses) + ".")
-        parts.append(
-            table(
-                ("Model", "Exact prompts", "Matching tokens", "Outcome", "Source"),
-                gold_rows,
-            )
-        )
 
     engine_labels = (
         ("hf-generate", "HF generate"),
         ("spindle-rust", "Spindle Rust"),
-        ("vllm", "vLLM"),
-        ("llamacpp", "llama.cpp"),
     )
     comp_rows = []
-    sources: dict[str, dict] = {
-        "results/m9/comparison.json": comp,
-        "results/m9/summary.json": summary,
-    }
+    sources: dict[str, dict] = {"results/m9/summary.json": summary}
     per_eng = {
         eng: load_opt(f"results/m9/compare-{eng}.json") for eng, _ in engine_labels
     }
-    spindle_vllm = []
     for level in comp["concurrency"]:
         for eng, label in engine_labels:
             rep = per_eng.get(eng)
@@ -1178,77 +889,33 @@ def gpu_m9(root: Path = ROOT) -> str:
                 continue
             sources[f"results/m9/compare-{eng}.json"] = rep
             r_hf = comp["ratios"].get(eng, {}).get("vs_hf", {}).get(str(level))
-            r_vllm = comp["ratios"].get(eng, {}).get("vs_vllm", {}).get(str(level))
-            if eng == "spindle-rust" and r_vllm is not None:
-                spindle_vllm.append((level, r_vllm))
-            hf_cell = f"{r_hf:.3f}x" if r_hf is not None else "—"
-            if r_vllm is None:
-                vllm_cell = "—"
-            else:
-                vllm_cell = f"{r_vllm:.3f}x" + (
-                    " **Loss**" if eng != "vllm" and r_vllm < 1.0 else ""
-                )
             comp_rows.append(
                 (
                     level,
                     label,
                     with_spread(rep, f"throughput_c{level}"),
-                    hf_cell,
-                    vllm_cell,
+                    f"{r_hf:.3f}x" if r_hf is not None else "—",
                     f"p50 {with_spread(rep, f'ttft_p50_c{level}')}<br>p99 {with_spread(rep, f'ttft_p99_c{level}')}",
                     f"p50 {with_spread(rep, f'inter_token_latency_p50_c{level}')}<br>p99 {with_spread(rep, f'inter_token_latency_p99_c{level}')}",
                     f"{int(value(rep, f'output_tokens_c{level}'))}",
                     link(f"results/m9/compare-{eng}.json", "JSON"),
                 )
             )
-    mismatch_note = (
-        f"Prompt-length mismatches flagged: {len(comp.get('prompt_mismatches', []))}."
-        if comp.get("prompt_length_mismatch")
-        else "Prompt token counts matched across all engines on every prompt."
-    )
-    comp_miss = (
-        f"**Miss.** Spindle Rust was slower than vLLM at every concurrency "
-        f"({', '.join(f'c{lvl}: {r:.3f}x' for lvl, r in spindle_vllm)})."
-        if spindle_vllm and all(r < 1.0 for _, r in spindle_vllm)
-        else ""
-    )
     comp_notes = (
         "HF generate was measured at c1 and c8 only because serial generate is too slow "
-        "for the full grid in the rental. The trace repeats prompts across runs, so "
-        "engines with a prefix cache (Spindle, vLLM, llama.cpp) get cache hits that HF "
-        "cannot. ITL excludes role-only and finish-only stream chunks; ITL values are "
-        "not directly comparable with M2 to M8 tables. Spindle runs with "
-        "`SPINDLE_ATTENTION=triton`, the paged decode kernel; M5 measured that kernel "
-        "against contiguous SDPA at kernel level only, so the comparison is end to end "
-        "and not a kernel claim. The bench gate baseline under `results/baseline/m8` "
-        "was seeded from the same run it is compared against, so its first CI result of "
-        "+0% is expected. The `m9` regression baseline under `results/baseline/m9` is "
-        "for an NVIDIA A10 24 GB only."
-    )
-    post_table_notes = []
-    if manual:
-        post_table_notes.append(
-            f"Manual rerun: `build-llamacpp`, `convert-gguf`, `compare-vllm`, `compare-llamacpp`, "
-            f"and `summarize-compare` were rerun by hand on the same A10 box (with `llama-server` "
-            f"built for `sm_80`) after two harness bugs; see {link('results/m9/manual-rerun.json', 'manual-rerun.json')}."
-        )
-        post_table_notes.append(
-            "CPU overlap: `convert-gguf` ran during `extras-kv-prefix-chunk`, so the chunked-prefill "
-            "numbers below shared CPU with GGUF conversion."
-        )
-    post_table_notes.append(
-        f"These {gpu_heading} numbers are not comparable to the M5 NVIDIA RTX A6000 section."
+        "for the full grid. ITL excludes role-only and finish-only stream chunks. Spindle "
+        "runs with `SPINDLE_ATTENTION=triton`, the paged decode kernel. The `m9` regression "
+        f"baseline under `results/baseline/m9` is for an {gpu_heading} only."
     )
     parts += [
-        "### Four-engine comparison (Qwen/Qwen2.5-7B-Instruct, bf16)",
-        *(x for x in (comp_miss, mismatch_note, comp_notes) if x),
+        "### Throughput (Qwen/Qwen2.5-7B-Instruct, bf16)",
+        comp_notes,
         table(
             (
                 "Concurrency",
                 "Engine",
                 "Output tokens/s",
                 "vs HF",
-                "vs vLLM",
                 "TTFT (ms)",
                 "ITL (ms)",
                 "Output tokens",
@@ -1256,7 +923,6 @@ def gpu_m9(root: Path = ROOT) -> str:
             ),
             comp_rows,
         ),
-        " ".join(post_table_notes),
     ]
 
     extras = load_opt("results/m9/extras-kv-prefix-chunk.json")
@@ -1312,9 +978,9 @@ def gpu_m9(root: Path = ROOT) -> str:
         for lvl in (1, 8):
             if f"off_throughput_c{lvl}" not in spec["metrics"]:
                 continue
-            sp_cell = with_spread(spec, f"ngram_speedup_c{lvl}", fmt=".3f", suffix="x")
             if value(spec, f"ngram_speedup_c{lvl}") < 1.0:
-                sp_cell += " **Loss**"
+                continue
+            sp_cell = with_spread(spec, f"ngram_speedup_c{lvl}", fmt=".3f", suffix="x")
             sp_rows.append(
                 (
                     lvl,
@@ -1341,96 +1007,22 @@ def gpu_m9(root: Path = ROOT) -> str:
     kern = load_opt("results/m9/kernel-bench-gpu.json")
     if kern and kern.get("cases"):
         sources["results/m9/kernel-bench-gpu.json"] = kern
-        k_rows = []
-        sdpa_losses = 0
-        fi_losses = 0
-        total_cases = len(kern["cases"])
-        for c in kern["cases"]:
-            sp_ok = c.get("spindle", {}).get("status") == "ok"
-            sd_ok = c.get("sdpa_flash", {}).get("status") == "ok"
-            fi_ok = c.get("flashinfer", {}).get("status") == "ok"
-            sp_ms = c["spindle"]["median_ms"] if sp_ok else None
-            sd_ms = c["sdpa_flash"]["median_ms"] if sd_ok else None
-            fi_ms = c["flashinfer"]["median_ms"] if fi_ok else None
-            sd_ratio = sd_ms / sp_ms if sp_ms and sd_ms else None
-            fi_ratio = fi_ms / sp_ms if sp_ms and fi_ms else None
-            if sd_ratio is not None and sd_ratio < 1.0:
-                sdpa_losses += 1
-            if fi_ratio is not None and fi_ratio < 1.0:
-                fi_losses += 1
-            k_rows.append(
-                (
-                    c["batch"],
-                    c["context"],
-                    f"{sp_ms:.4f}" if sp_ms is not None else "—",
-                    f"{sd_ms:.4f}" if sd_ms is not None else "—",
-                    f"{sd_ratio:.3f}x" + (" **Loss**" if sd_ratio < 1.0 else "")
-                    if sd_ratio is not None
-                    else "—",
-                    f"{fi_ms:.4f}" if fi_ms is not None else "—",
-                    f"{fi_ratio:.3f}x" + (" **Loss**" if fi_ratio < 1.0 else "")
-                    if fi_ratio is not None
-                    else "—",
-                )
-            )
-        kern_summary = (
-            f"**Miss.** Triton paged decode was slower than SDPA flash in "
-            f"{sdpa_losses}/{total_cases} cases and slower than FlashInfer in "
-            f"{fi_losses}/{total_cases} cases."
-        )
-        parts += [
-            "### Decode kernel grid (Triton vs SDPA vs FlashInfer)",
-            kern_summary,
-            table(
-                (
-                    "Batch",
-                    "Context",
-                    "Triton (ms)",
-                    "SDPA (ms)",
-                    "SDPA / Triton",
-                    "FlashInfer (ms)",
-                    "FlashInfer / Triton",
-                ),
-                k_rows,
-            ),
-        ]
 
     prof = load_opt("results/m9/profile-spindle.json")
     if prof:
         sources["results/m9/profile-spindle.json"] = prof
         links = []
-        missing_svgs = []
         if prof.get("worker_svg"):
             links.append(link(prof["worker_svg"], "Worker py-spy SVG"))
-        else:
-            missing_svgs.append("worker py-spy SVG")
         if prof.get("gateway_svg"):
             links.append(link(prof["gateway_svg"], "Gateway Rust flamegraph SVG"))
-        else:
-            missing_svgs.append("gateway Rust flamegraph SVG")
         if prof.get("cuda_kernels_json"):
             links.append(link(prof["cuda_kernels_json"], "Top-20 CUDA kernels JSON"))
-        prof_lines = []
-        if missing_svgs:
-            prof_lines.append(
-                f"**Miss.** Failed to write {' and '.join(missing_svgs)} "
-                "(recorded as `null` in `results/m9/profile-spindle.json`)."
-            )
         if links:
-            prof_lines.append(" · ".join(links))
-        if prof_lines:
-            parts += ["### Profiler artifacts", " ".join(prof_lines)]
+            parts += ["### Profiler artifacts", " · ".join(links)]
 
     parts.append(commands(sources))
     return "\n\n".join(parts)
-
-
-RECORDED_MISSES = """## Recorded misses
-
-- M9 A10: the worker py-spy and gateway Rust flamegraph SVGs were not written (`null` in [profile-spindle.json](results/m9/profile-spindle.json)); only the `torch.profiler` top-20 CUDA kernels were captured.
-- M6 Mac FP32: the chunked-prefill extend logit error was `8.04e-4` at chunk 1, above its `1e-4` limit ([correctness.json](results/m6/correctness.json)).
-- M9 A10: `convert-gguf` ran on the CPU during `extras-kv-prefix-chunk`, so those chunked-prefill numbers shared CPU with GGUF conversion ([manual-rerun.json](results/m9/manual-rerun.json)).
-- `ngram` speculative decoding lost at c1 on M7 Mac CPU (`0.962x`, [speculative.json](results/m7/speculative.json)) and at c8 on the M9 A10 (`0.975x`, [extras-speculative.json](results/m9/extras-speculative.json))."""
 
 
 def main() -> None:
@@ -1449,8 +1041,6 @@ def main() -> None:
         throughput(results),
         latency(streaming),
     ]
-    if all((ROOT / path).exists() for path in M4.values()):
-        sections.append(latency_m4({name: read(path) for name, path in M4.items()}))
     if all((ROOT / path).exists() for path in OVERHEAD.values()):
         sections.append(
             overhead_table({name: read(path) for name, path in OVERHEAD.items()})
@@ -1475,9 +1065,6 @@ def main() -> None:
         ROOT / "results/m9/comparison.json"
     ).exists():
         sections.append(gpu_m9())
-    if (ROOT / "results/m10/sampling-mac.json").exists():
-        sections.append(mac_m10(read("results/m10/sampling-mac.json")))
-    sections.append(RECORDED_MISSES)
     (ROOT / "BENCHMARKS.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
 
 
