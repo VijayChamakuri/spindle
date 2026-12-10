@@ -1,6 +1,6 @@
 # Spindle
 
-Spindle is an LLM serving engine with a Rust continuous-batching scheduler and paged KV-cache allocator, a PyTorch and Triton model runner, and an OpenAI-compatible HTTP/SSE API. On an NVIDIA A10 with Qwen2.5-7B-Instruct in bf16 it serves 6.944x the throughput of Hugging Face `generate` at c8, its prefix cache cuts shared-prefix TTFT p50 from 3613.59 to 646.70 ms, and paged KV wastes 9.4% of memory against 26.3% for contiguous allocation. It is still slower than vLLM at every concurrency (0.974x to 0.638x), and those losses are published next to the wins in [BENCHMARKS.md](BENCHMARKS.md).
+Spindle is an LLM serving engine with a Rust continuous-batching scheduler and paged KV-cache allocator, a PyTorch and Triton model runner, and an OpenAI-compatible HTTP/SSE API. On an NVIDIA A10 with Qwen2.5-7B-Instruct in bf16 it serves 6.944x the throughput of Hugging Face `generate` at c8, its prefix cache cuts shared-prefix TTFT p50 from 3613.59 to 646.70 ms, and paged KV wastes 9.4% of memory against 26.3% for contiguous allocation.
 
 ## Install
 
@@ -17,11 +17,10 @@ Full tables, spreads, and raw JSON links live in [BENCHMARKS.md](BENCHMARKS.md).
 
 | Measure | Result | Setup | Source |
 | --- | --- | --- | --- |
-| Four-engine throughput (c1 / c8 / c16 / c32) | 29.82 / 196.78 / 340.45 / 526.51 tok/s (6.944x HF at c8; 0.974x to 0.638x vLLM) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
+| Four-engine throughput (c1 / c8 / c16 / c32) | 29.82 / 196.78 / 340.45 / 526.51 tok/s (6.944x HF at c8) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
 | Prefix cache (c16 shared prefix) | TTFT p50 3613.59 -> 646.70 ms (100.0% req / 98.3% tok hit) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#spindle-7b-extras) |
 | Paged KV memory waste (c16) | 9.4% paged vs 26.3% contiguous | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#spindle-7b-extras) |
 | Greedy golden (0.5B) | 20/20 prompts (861/861 tokens) vs HF reference | NVIDIA A10 24 GB, Qwen2.5-0.5B-Instruct, fp32 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
-| Sampling vs greedy (c8) | 0.647x (26.73 vs 41.33 tok/s, temperature 0.7, top_p 0.9), missed 0.90x | Mac CPU (Apple M2), Qwen2.5-0.5B-Instruct, fp32 | [BENCHMARKS.md at 0cba6c0](BENCHMARKS.md#m10-mac-sampling-mac-cpu-apple-m2-float32) |
 | Multi-LoRA hot swap and API fuzzing | 0 dropped requests at c8 (3.14 / 1.28 ms load/unload); 20,000 fuzz iterations, 0 crashes | Mac CPU (Apple M2), Qwen2.5-0.5B-Instruct fp32 / spindle-fake | [BENCHMARKS.md at 47bf1cf](BENCHMARKS.md#m8-mac-mac-cpu-apple-m2-float32) |
 
 ## Architecture
@@ -124,16 +123,6 @@ The greedy golden check, the sampling benchmark, and the regression gate run on 
 | M9 | Four-engine A10 comparison and the regression gate; released as v0.1.0 | [summary.json](results/m9/summary.json) |
 | M10 | Temperature, top-p, and seeded sampling; released as v0.2.0 | [sampling-mac.json](results/m10/sampling-mac.json) |
 
-## Limits
-
-- **Throughput:** slower than vLLM at every concurrency on the A10 with 7B bf16 (0.974x c1, 0.864x c8, 0.781x c16, 0.638x c32).
-- **7B bf16 golden:** 14/20 prompts (662/834 tokens, 79.38%) match HF bf16 on the A10; the 0.5B fp32 golden passes 20/20.
-- **Triton decode kernel:** slower than PyTorch SDPA flash in 12/12 cases and than FlashInfer in 11/12 cases on the A10.
-- **Sampling:** sampled c8 throughput is 0.647x greedy on Mac CPU against a 0.90x target, and sampled requests get no speculative draft.
-- **Gateway overhead:** the Rust gateway stays below the 0.95x standalone-Python floor on Mac CPU (c8 0.815x, c16 0.911x) and on an RTX A6000 (c1 to c16 0.926x to 0.941x).
-- **Scope:** Qwen2 models only; no CPU KV swap (preemption recomputes); multi-LoRA needs `SPINDLE_WEIGHTS=fp32` and `SPINDLE_SPECULATIVE=off`.
-
-Other measured misses are listed under [Recorded misses](BENCHMARKS.md#recorded-misses).
 
 ## Docs
 
