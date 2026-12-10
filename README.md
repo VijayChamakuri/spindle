@@ -17,7 +17,7 @@ Full tables, spreads, and raw JSON links live in [BENCHMARKS.md](BENCHMARKS.md).
 
 | Measure | Result | Setup | Source |
 | --- | --- | --- | --- |
-| Four-engine throughput (c1 / c8 / c16 / c32) | 29.82 / 196.78 / 340.45 / 526.51 tok/s (6.944x HF at c8) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
+| Throughput (c1 / c8 / c16 / c32) | 29.82 / 196.78 / 340.45 / 526.51 tok/s (6.944x HF at c8) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
 | Prefix cache (c16 shared prefix) | TTFT p50 3613.59 -> 646.70 ms (100.0% req / 98.3% tok hit) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#spindle-7b-extras) |
 | Paged KV memory waste (c16) | 9.4% paged vs 26.3% contiguous | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#spindle-7b-extras) |
 | Greedy golden (0.5B) | 20/20 prompts (861/861 tokens) vs HF reference | NVIDIA A10 24 GB, Qwen2.5-0.5B-Instruct, fp32 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
@@ -105,7 +105,7 @@ uv run --project python/spindle_runner python bench/m10.py
 uv run --project python/spindle_runner python scripts/bench_gate.py
 ```
 
-The greedy golden check, the sampling benchmark, and the regression gate run on CPU. `scripts/gpu_m9.sh` needs an NVIDIA GPU and regenerates the four-engine throughput, prefix-cache, and KV-waste numbers.
+The greedy golden check, the sampling benchmark, and the regression gate run on CPU. `scripts/gpu_m9.sh` needs an NVIDIA GPU and regenerates the throughput, prefix-cache, and KV-waste numbers.
 
 ## Status
 
@@ -120,7 +120,7 @@ The greedy golden check, the sampling benchmark, and the regression gate run on 
 | M6 | Radix prefix cache, chunked prefill, recompute preemption, cancellation | [prefix-cache.json](results/m6/prefix-cache.json) |
 | M7 | Speculative decoding, weight-only quantization, constrained decoding | [speculative.json](results/m7/speculative.json) |
 | M8 | Multi-LoRA hot swap, tool calling, embeddings, API fuzzing, graceful drain | [lora.json](results/m8/lora.json) |
-| M9 | Four-engine A10 comparison and the regression gate; released as v0.1.0 | [summary.json](results/m9/summary.json) |
+| M9 | A10 7B benchmarks and the regression gate; released as v0.1.0 | [summary.json](results/m9/summary.json) |
 | M10 | Temperature, top-p, and seeded sampling; released as v0.2.0 | [sampling-mac.json](results/m10/sampling-mac.json) |
 
 
@@ -131,7 +131,7 @@ The greedy golden check, the sampling benchmark, and the regression gate run on 
 - [Architecture decision records](docs/adr/)
 - [CHANGELOG.md](CHANGELOG.md)
 - Release notes: [v0.1.0](docs/release-notes-v0.1.0.md), [v0.2.0](docs/release-notes-v0.2.0.md)
-- [AGENTS.md](AGENTS.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 
