@@ -1,27 +1,43 @@
 # Spindle
 
-Spindle is an LLM serving engine with a Rust continuous-batching scheduler and paged KV-cache allocator, a PyTorch and Triton model runner, and an OpenAI-compatible HTTP/SSE API. On an NVIDIA A10 with Qwen2.5-7B-Instruct in bf16 it serves 6.944x the throughput of Hugging Face `generate` at c8, its prefix cache cuts shared-prefix TTFT p50 from 3613.59 to 646.70 ms, and paged KV wastes 9.4% of memory against 26.3% for contiguous allocation.
+Spindle is an LLM serving engine with a Rust continuous-batching scheduler and paged KV-cache allocator, a PyTorch and Triton model runner, and an OpenAI-compatible HTTP/SSE API.
 
-## Install
+## Results
+
+- **Throughput:** 196.78 output tok/s (6.944x vs Hugging Face `generate` at 28.34 tok/s) at c8 on an NVIDIA A10 24 GB with `Qwen/Qwen2.5-7B-Instruct` bf16 (median of 3 measured runs after 1 warmup, 2048 output tokens/run; [`results/m9/compare-spindle-rust.json`](results/m9/compare-spindle-rust.json), [`compare-hf-generate.json`](results/m9/compare-hf-generate.json), [`comparison.json`](results/m9/comparison.json)).
+- **Prefix cache:** shared-prefix TTFT p50 drops from 3613.59 ms (cache off) to 646.70 ms (cache on; 100.0% request hit, 98.3% token hit) at c16 on an NVIDIA A10 24 GB with `Qwen/Qwen2.5-7B-Instruct` bf16 (median of 3 runs; [`results/m9/extras-kv-prefix-chunk.json`](results/m9/extras-kv-prefix-chunk.json)).
+- **Paged KV memory waste:** 9.4% mean waste with paged blocks vs 26.3% with contiguous allocation at c16 on an NVIDIA A10 24 GB with `Qwen/Qwen2.5-7B-Instruct` bf16 (3 runs; [`results/m9/extras-kv-prefix-chunk.json`](results/m9/extras-kv-prefix-chunk.json)).
+
+Full tables, spreads, CPU runs, and raw JSON links live in [BENCHMARKS.md](BENCHMARKS.md).
+
+## Install and run
+
+Requires Rust (`rustup`) and [`uv`](https://docs.astral.sh/uv/). Clone at tag `v0.2.0` and run from source (no published package or container image; [v0.2.0 release notes](https://github.com/VijayChamakuri/spindle/releases/tag/v0.2.0)):
 
 ```sh
 git clone --branch v0.2.0 https://github.com/VijayChamakuri/spindle.git
 cd spindle
 ```
 
-Release notes: [v0.2.0 on GitHub](https://github.com/VijayChamakuri/spindle/releases/tag/v0.2.0). There is no published package or container image; run from source as in [Quick start](#quick-start).
+Start the Python worker (terminal 1):
 
-## Results
+```sh
+SPINDLE_PROVIDERS=local SPINDLE_RUNNER_MODE=worker uv run --project python/spindle_runner python -m spindle_runner.server
+```
 
-Full tables, spreads, and raw JSON links live in [BENCHMARKS.md](BENCHMARKS.md).
+Start the Rust gateway (terminal 2):
 
-| Measure | Result | Setup | Source |
-| --- | --- | --- | --- |
-| Throughput (c1 / c8 / c16 / c32) | 29.82 / 196.78 / 340.45 / 526.51 tok/s (6.944x HF at c8) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
-| Prefix cache (c16 shared prefix) | TTFT p50 3613.59 -> 646.70 ms (100.0% req / 98.3% tok hit) | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#spindle-7b-extras) |
-| Paged KV memory waste (c16) | 9.4% paged vs 26.3% contiguous | NVIDIA A10 24 GB, Qwen2.5-7B-Instruct, bf16 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#spindle-7b-extras) |
-| Greedy golden (0.5B) | 20/20 prompts (861/861 tokens) vs HF reference | NVIDIA A10 24 GB, Qwen2.5-0.5B-Instruct, fp32 | [BENCHMARKS.md at 7dd46c6](BENCHMARKS.md#m9-gpu-nvidia-a10-24-gb) |
-| Multi-LoRA hot swap and API fuzzing | 0 dropped requests at c8 (3.14 / 1.28 ms load/unload); 20,000 fuzz iterations, 0 crashes | Mac CPU (Apple M2), Qwen2.5-0.5B-Instruct fp32 / spindle-fake | [BENCHMARKS.md at 47bf1cf](BENCHMARKS.md#m8-mac-mac-cpu-apple-m2-float32) |
+```sh
+cargo run --release --locked -p spindle-server
+```
+
+Send a chat completion request (terminal 3):
+
+```sh
+curl -fsS http://127.0.0.1:8801/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"Say hello in five words."}],"max_tokens":16}'
+```
+
+Omit `SPINDLE_PROVIDERS=local` to use the deterministic `spindle-fake` model with zero downloads. All local ports bind to `127.0.0.1` and can be overridden via `.env` (see [.env.example](.env.example)).
 
 ## Architecture
 
@@ -70,30 +86,6 @@ Implementation notes are in [docs/architecture.md](docs/architecture.md).
 - **API:** OpenAI tool calling (`auto`, `none`, `required`, named), streaming and non-streaming; embeddings (`POST /v1/embeddings`, L2-normalized mean-pooled hidden states); multi-LoRA hot swap (`POST /v1/adapters`, `DELETE /v1/adapters/NAME`) with adapter-isolated prefix caching; seeded `proptest` API fuzzing ([ADR 0010](docs/adr/0010-m8-lora-tools-fuzz.md)).
 - **Kernels and CUDA graphs:** a Triton paged-attention decode kernel and CUDA graphs for batched decode on Ampere+ GPUs, plus a regression gate (`scripts/bench_gate.py`) and an unattended GPU comparison harness ([ADR 0007](docs/adr/0007-triton-paged-decode.md), [ADR 0011](docs/adr/0011-m9-gpu-comparison-and-gate.md), [ADR 0012](docs/adr/0012-m9b-a10-comparison.md)).
 
-## Quick start
-
-Requires Rust (`rustup`) and [`uv`](https://docs.astral.sh/uv/). Serving `Qwen/Qwen2.5-0.5B-Instruct` on CPU downloads ~1 GB once into `~/.cache/huggingface/hub`.
-
-Start the Python worker (terminal 1):
-
-```sh
-SPINDLE_PROVIDERS=local SPINDLE_RUNNER_MODE=worker uv run --project python/spindle_runner python -m spindle_runner.server
-```
-
-Start the Rust gateway (terminal 2):
-
-```sh
-cargo run --release --locked -p spindle-server
-```
-
-Send a chat completion request (terminal 3):
-
-```sh
-curl -fsS http://127.0.0.1:8801/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","messages":[{"role":"user","content":"Say hello in five words."}],"max_tokens":16}'
-```
-
-Omit `SPINDLE_PROVIDERS=local` to use the deterministic `spindle-fake` model with zero downloads. All local ports (`8801`, `8802`, `8803`, `9092`, `3400`) bind to `127.0.0.1` and can be overridden via `.env` (see [.env.example](.env.example)).
-
 ## Reproduce
 
 Run from the repository root; each command writes the result JSON linked from [BENCHMARKS.md](BENCHMARKS.md).
@@ -106,23 +98,6 @@ uv run --project python/spindle_runner python scripts/bench_gate.py
 ```
 
 The greedy golden check, the sampling benchmark, and the regression gate run on CPU. `scripts/gpu_m9.sh` needs an NVIDIA GPU and regenerates the throughput, prefix-cache, and KV-waste numbers.
-
-## Status
-
-| Milestone | What it added | Result file |
-| --- | --- | --- |
-| M0 | Stack, local ports, repo layout, gateway stub with `/healthz` and `/metrics` | None |
-| M1 | Hand-written PyTorch Qwen2 reference model with a 20/20 greedy golden | [golden-mac-cpu.json](results/m1/golden-mac-cpu.json) |
-| M2 | Continuous batching and fixed-size block KV allocation | [throughput-mac-cpu-spindle.json](results/m2/throughput-mac-cpu-spindle.json) |
-| M3 | SSE streaming, Prometheus metrics, and the latency harness | [latency-mac-cpu-spindle.json](results/m3/latency-mac-cpu-spindle.json) |
-| M4 | Rust scheduler and gateway with the Python worker over loopback HTTP | [latency-mac-cpu-spindle-rust.json](results/m4/latency-mac-cpu-spindle-rust.json) |
-| M5 | Triton paged decode kernel and CUDA graphs on an RTX A6000 | [stop-rule.json](results/m5/stop-rule.json) |
-| M6 | Radix prefix cache, chunked prefill, recompute preemption, cancellation | [prefix-cache.json](results/m6/prefix-cache.json) |
-| M7 | Speculative decoding, weight-only quantization, constrained decoding | [speculative.json](results/m7/speculative.json) |
-| M8 | Multi-LoRA hot swap, tool calling, embeddings, API fuzzing, graceful drain | [lora.json](results/m8/lora.json) |
-| M9 | A10 7B benchmarks and the regression gate; released as v0.1.0 | [summary.json](results/m9/summary.json) |
-| M10 | Temperature, top-p, and seeded sampling; released as v0.2.0 | [sampling-mac.json](results/m10/sampling-mac.json) |
-
 
 ## Docs
 

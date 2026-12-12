@@ -216,23 +216,37 @@ def test_profile_spindle_nonzero_exit_marks_failed(tmp_path: Path) -> None:
     assert "py-spy: exit=2" in payload["error"]
 
 
-def test_stop_process_group_kills_sigterm_trapping_group() -> None:
+def test_stop_process_group_kills_sigterm_trapping_group(tmp_path: Path) -> None:
+    ready = tmp_path / "ready"
+
     async def run() -> int:
         proc = await asyncio.create_subprocess_exec(
             "bash",
             "-c",
-            "trap '' TERM; sleep 60 & wait",
+            'trap "" TERM; sleep 60 & : > "$1"; wait',
+            "_",
+            str(ready),
             start_new_session=True,
         )
-        await asyncio.sleep(0.1)
+        deadline = time.monotonic() + 5.0
+        while not ready.exists():
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0.01)
+        os.killpg(proc.pid, 0)
         elapsed = await m9.stop_process_group(proc, timeout=0.3)
         assert proc.returncode is not None
         assert elapsed >= 0.25
         return proc.pid
 
     pid = asyncio.run(run())
-    with pytest.raises(ProcessLookupError):
-        os.killpg(pid, 0)
+    deadline = time.monotonic() + 5.0
+    while True:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
 
 
 def test_compare_client_against_vllm_and_llamacpp_stubs(tmp_path: Path) -> None:
